@@ -10,6 +10,10 @@
 		38C08928306575D500AB3E47 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 38C08925306575D500AB3E47 /* Assets.xcassets */; };
 		38C08929306575D500AB3E47 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C08926306575D500AB3E47 /* ContentView.swift */; };
 		38C0892A306575D500AB3E47 /* MyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C08927306575D500AB3E47 /* MyApp.swift */; };
+		38C08932306575D500AB3E47 /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 38C08931306575D500AB3E47 /* Supabase */; };
+		38C08933306575D500AB3E47 /* SupabaseConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C08936306575D500AB3E47 /* SupabaseConfig.swift */; };
+		38C08934306575D500AB3E47 /* SupabaseManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C08937306575D500AB3E47 /* SupabaseManager.swift */; };
+		38C08935306575D500AB3E47 /* Secrets.plist in Resources */ = {isa = PBXBuildFile; fileRef = 38C08938306575D500AB3E47 /* Secrets.plist */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -17,20 +21,18 @@
 		38C08925306575D500AB3E47 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		38C08926306575D500AB3E47 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		38C08927306575D500AB3E47 /* MyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyApp.swift; sourceTree = "<group>"; };
+		38C08936306575D500AB3E47 /* SupabaseConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupabaseConfig.swift; sourceTree = "<group>"; };
+		38C08937306575D500AB3E47 /* SupabaseManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupabaseManager.swift; sourceTree = "<group>"; };
+		38C08938306575D500AB3E47 /* Secrets.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Secrets.plist; sourceTree = "<group>"; };
+		38C08939306575D500AB3E47 /* Secrets.plist.template */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Secrets.plist.template; sourceTree = "<group>"; };
+		38C0893A306575D500AB3E47 /* luh app.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "luh app.entitlements"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
-
-/* Begin PBXFileSystemSynchronizedRootGroup section */
-		000000000000000000000010 /* luh app */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = "luh app";
-			sourceTree = "<group>";
-		};
-/* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		000000000000000130000000 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			files = (
+				38C08932306575D500AB3E47 /* Supabase in Frameworks */,
 			);
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -42,7 +44,11 @@
 				38C08925306575D500AB3E47 /* Assets.xcassets */,
 				38C08926306575D500AB3E47 /* ContentView.swift */,
 				38C08927306575D500AB3E47 /* MyApp.swift */,
-				000000000000000000000010 /* luh app */,
+				38C08936306575D500AB3E47 /* SupabaseConfig.swift */,
+				38C08937306575D500AB3E47 /* SupabaseManager.swift */,
+				38C08938306575D500AB3E47 /* Secrets.plist */,
+				38C08939306575D500AB3E47 /* Secrets.plist.template */,
+				38C0893A306575D500AB3E47 /* luh app.entitlements */,
 				000000000000000000000020 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -68,10 +74,10 @@
 			);
 			buildRules = (
 			);
-			fileSystemSynchronizedGroups = (
-				000000000000000000000010 /* luh app */,
-			);
 			name = "luh app";
+			packageProductDependencies = (
+				38C08931306575D500AB3E47 /* Supabase */,
+			);
 			productName = MyApp;
 			productReference = 000000000000000000000120 /* luh app.app */;
 			productType = "com.apple.product-type.application";
@@ -101,6 +107,9 @@
 			);
 			mainGroup = 000000000000000000000001;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				38C0892B3065BCA300AB3E47 /* XCRemoteSwiftPackageReference "supabase-swift" */,
+			);
 			preferredProjectObjectVersion = 90;
 			productRefGroup = 000000000000000000000020 /* Products */;
 			projectDirPath = "";
@@ -116,6 +125,7 @@
 			isa = PBXResourcesBuildPhase;
 			files = (
 				38C08928306575D500AB3E47 /* Assets.xcassets in Resources */,
+				38C08935306575D500AB3E47 /* Secrets.plist in Resources */,
 			);
 		};
 /* End PBXResourcesBuildPhase section */
@@ -126,6 +136,8 @@
 			files = (
 				38C08929306575D500AB3E47 /* ContentView.swift in Sources */,
 				38C0892A306575D500AB3E47 /* MyApp.swift in Sources */,
+				38C08933306575D500AB3E47 /* SupabaseConfig.swift in Sources */,
+				38C08934306575D500AB3E47 /* SupabaseManager.swift in Sources */,
 			);
 		};
 /* End PBXSourcesBuildPhase section */
@@ -267,6 +279,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = "luh app.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = YES;
@@ -306,6 +319,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = "luh app.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = YES;
@@ -360,6 +374,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		38C0892B3065BCA300AB3E47 /* XCRemoteSwiftPackageReference "supabase-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/supabase/supabase-swift";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		38C08931306575D500AB3E47 /* Supabase */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 38C0892B3065BCA300AB3E47 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = Supabase;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 000000000000000000000000 /* Project object */;
 }
