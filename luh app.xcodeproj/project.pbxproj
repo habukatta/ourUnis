@@ -14,6 +14,11 @@
 		38C08933306575D500AB3E47 /* SupabaseConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C08936306575D500AB3E47 /* SupabaseConfig.swift */; };
 		38C08934306575D500AB3E47 /* SupabaseManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C08937306575D500AB3E47 /* SupabaseManager.swift */; };
 		38C08935306575D500AB3E47 /* Secrets.plist in Resources */ = {isa = PBXBuildFile; fileRef = 38C08938306575D500AB3E47 /* Secrets.plist */; };
+		38C08A11306575D500AB3E47 /* AppModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C08A01306575D500AB3E47 /* AppModels.swift */; };
+		38C08A12306575D500AB3E47 /* AppAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C08A02306575D500AB3E47 /* AppAuth.swift */; };
+		38C08A13306575D500AB3E47 /* AppTasks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C08A03306575D500AB3E47 /* AppTasks.swift */; };
+		38C08A14306575D500AB3E47 /* AppColleges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C08A04306575D500AB3E47 /* AppColleges.swift */; };
+		38C08A15306575D500AB3E47 /* AppConnections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C08A05306575D500AB3E47 /* AppConnections.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -26,6 +31,11 @@
 		38C08938306575D500AB3E47 /* Secrets.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Secrets.plist; sourceTree = "<group>"; };
 		38C08939306575D500AB3E47 /* Secrets.plist.template */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Secrets.plist.template; sourceTree = "<group>"; };
 		38C0893A306575D500AB3E47 /* luh app.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "luh app.entitlements"; sourceTree = "<group>"; };
+		38C08A01306575D500AB3E47 /* AppModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModels.swift; sourceTree = "<group>"; };
+		38C08A02306575D500AB3E47 /* AppAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAuth.swift; sourceTree = "<group>"; };
+		38C08A03306575D500AB3E47 /* AppTasks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTasks.swift; sourceTree = "<group>"; };
+		38C08A04306575D500AB3E47 /* AppColleges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppColleges.swift; sourceTree = "<group>"; };
+		38C08A05306575D500AB3E47 /* AppConnections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConnections.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -49,6 +59,11 @@
 				38C08938306575D500AB3E47 /* Secrets.plist */,
 				38C08939306575D500AB3E47 /* Secrets.plist.template */,
 				38C0893A306575D500AB3E47 /* luh app.entitlements */,
+				38C08A01306575D500AB3E47 /* AppModels.swift */,
+				38C08A02306575D500AB3E47 /* AppAuth.swift */,
+				38C08A03306575D500AB3E47 /* AppTasks.swift */,
+				38C08A04306575D500AB3E47 /* AppColleges.swift */,
+				38C08A05306575D500AB3E47 /* AppConnections.swift */,
 				000000000000000000000020 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -138,6 +153,11 @@
 				38C0892A306575D500AB3E47 /* MyApp.swift in Sources */,
 				38C08933306575D500AB3E47 /* SupabaseConfig.swift in Sources */,
 				38C08934306575D500AB3E47 /* SupabaseManager.swift in Sources */,
+				38C08A11306575D500AB3E47 /* AppModels.swift in Sources */,
+				38C08A12306575D500AB3E47 /* AppAuth.swift in Sources */,
+				38C08A13306575D500AB3E47 /* AppTasks.swift in Sources */,
+				38C08A14306575D500AB3E47 /* AppColleges.swift in Sources */,
+				38C08A15306575D500AB3E47 /* AppConnections.swift in Sources */,
 			);
 		};
 /* End PBXSourcesBuildPhase section */
