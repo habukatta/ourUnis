@@ -6,8 +6,17 @@
 	objectVersion = 90;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		38C08928306575D500AB3E47 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 38C08925306575D500AB3E47 /* Assets.xcassets */; };
+		38C08929306575D500AB3E47 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C08926306575D500AB3E47 /* ContentView.swift */; };
+		38C0892A306575D500AB3E47 /* MyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C08927306575D500AB3E47 /* MyApp.swift */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		000000000000000000000120 /* luh app.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "luh app.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		38C08925306575D500AB3E47 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		38C08926306575D500AB3E47 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		38C08927306575D500AB3E47 /* MyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyApp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -30,6 +39,9 @@
 		000000000000000000000001 = {
 			isa = PBXGroup;
 			children = (
+				38C08925306575D500AB3E47 /* Assets.xcassets */,
+				38C08926306575D500AB3E47 /* ContentView.swift */,
+				38C08927306575D500AB3E47 /* MyApp.swift */,
 				000000000000000000000010 /* luh app */,
 				000000000000000000000020 /* Products */,
 			);
@@ -76,6 +88,7 @@
 				TargetAttributes = {
 					000000000000000100000000 = {
 						CreatedOnToolsVersion = 26.3;
+						LastSwiftMigration = 2700;
 					};
 				};
 			};
@@ -102,6 +115,7 @@
 		000000000000000140000000 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
+				38C08928306575D500AB3E47 /* Assets.xcassets in Resources */,
 			);
 		};
 /* End PBXResourcesBuildPhase section */
@@ -110,6 +124,8 @@
 		000000000000000120000000 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			files = (
+				38C08929306575D500AB3E47 /* ContentView.swift in Sources */,
+				38C0892A306575D500AB3E47 /* MyApp.swift in Sources */,
 			);
 		};
 /* End PBXSourcesBuildPhase section */
@@ -250,6 +266,7 @@
 		000000000000000111000000 /* Debug configuration for PBXNativeTarget "luh app" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = YES;
@@ -278,6 +295,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2,7";
@@ -287,6 +305,7 @@
 		000000000000000112000000 /* Release configuration for PBXNativeTarget "luh app" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = YES;
