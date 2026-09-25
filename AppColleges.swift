@@ -233,119 +233,102 @@ struct CollegeRowView: View {
     }
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // 1. Top Section: College Name in its own clear area
-            Text(college.name)
-                .font(.title3)
-                .fontWeight(.bold)
-                .foregroundColor(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            
-            // 2. Badges Section on separate line
-            HStack(spacing: 8) {
-                if let status = college.progressStatus, !status.isEmpty {
-                    ProgressBadge(status: status)
-                }
+        HStack(alignment: .center, spacing: 20) {
+            // LEFT COLUMN: College Identity (Name + Badges)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(college.name)
+                    .font(.title3)
+                    .fontWeight(.bold)
+                    .foregroundColor(.primary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 
-                if let commonApp = college.commonAppStatus, !commonApp.isEmpty {
-                    CommonAppBadge(status: commonApp)
+                HStack(spacing: 6) {
+                    if let status = college.progressStatus, !status.isEmpty {
+                        ProgressBadge(status: status)
+                    }
+                    if let commonApp = college.commonAppStatus, !commonApp.isEmpty {
+                        CommonAppBadge(status: commonApp)
+                    }
                 }
-                
-                Spacer()
             }
+            .frame(minWidth: 220, maxWidth: 300, alignment: .leading)
             
-            // 3. Application Dates Area (Visually distinct box with breathing room)
-            VStack(alignment: .leading, spacing: 8) {
+            Divider()
+                .frame(height: 48)
+                .opacity(0.4)
+            
+            // MIDDLE COLUMN: Application Dates (Opening Date & Deadline)
+            VStack(alignment: .leading, spacing: 6) {
                 // Application Opening Date
-                if let openDate = college.appOpenDate {
-                    HStack(spacing: 8) {
-                        Image(systemName: "calendar.badge.clock")
-                            .foregroundColor(.blue)
-                            .font(.body)
-                            .frame(width: 18)
-                        
-                        Text("Opens: \(openDate, format: .dateTime.month(.wide).day().year())")
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar.badge.clock")
+                        .foregroundColor(.blue)
+                        .font(.subheadline)
+                        .frame(width: 16)
+                    
+                    if let openDate = college.appOpenDate {
+                        Text("Opens: \(openDate, format: .dateTime.month(.abbreviated).day().year())")
                             .font(.subheadline)
                             .fontWeight(.medium)
                             .foregroundColor(.primary)
                         
                         Text("• \(openDateSupplementary(openDate))")
                             .font(.caption)
-                            .fontWeight(.medium)
                             .foregroundColor(openDateColor(openDate))
-                        
-                        Spacer()
-                    }
-                } else {
-                    HStack(spacing: 8) {
-                        Image(systemName: "calendar.badge.clock")
-                            .foregroundColor(.secondary.opacity(0.5))
-                            .font(.body)
-                            .frame(width: 18)
-                        
-                        Text("Opening Date: Not specified")
+                    } else {
+                        Text("Opens: Not specified")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
-                        
-                        Spacer()
                     }
                 }
                 
                 // Application Deadline
-                if let deadline = college.appDeadline {
-                    HStack(spacing: 8) {
-                        Image(systemName: "calendar")
-                            .foregroundColor(isOverdue(deadline) ? .red : .primary)
-                            .font(.body)
-                            .frame(width: 18)
-                        
-                        Text("Deadline: \(deadline, format: .dateTime.month(.wide).day().year())")
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar")
+                        .foregroundColor(college.appDeadline.map { isOverdue($0) ? .red : .primary } ?? .secondary.opacity(0.5))
+                        .font(.subheadline)
+                        .frame(width: 16)
+                    
+                    if let deadline = college.appDeadline {
+                        Text("Deadline: \(deadline, format: .dateTime.month(.abbreviated).day().year())")
                             .font(.subheadline)
-                            .fontWeight(.medium)
+                            .fontWeight(.semibold)
                             .foregroundColor(isOverdue(deadline) ? .red : .primary)
                         
                         Text("• \(deadlineSupplementary(deadline))")
                             .font(.caption)
                             .fontWeight(.medium)
                             .foregroundColor(deadlineColor(deadline))
-                        
-                        Spacer()
-                    }
-                } else {
-                    HStack(spacing: 8) {
-                        Image(systemName: "calendar")
-                            .foregroundColor(.secondary.opacity(0.5))
-                            .font(.body)
-                            .frame(width: 18)
-                        
+                    } else {
                         Text("Deadline: Not specified")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
-                        
-                        Spacer()
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
-            .cornerRadius(8)
+            .frame(minWidth: 280, maxWidth: 360, alignment: .leading)
             
-            // 4. Lower Section: Requirements Completion & Notes
+            Divider()
+                .frame(height: 48)
+                .opacity(0.4)
+            
+            // RIGHT COLUMN: Requirements Completion & Notes Preview
             VStack(alignment: .leading, spacing: 6) {
                 if let summary = reqSummary {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Image(systemName: summary.completed == summary.total ? "checkmark.circle.fill" : "checklist")
                             .foregroundColor(summary.completed == summary.total ? .green : .blue)
                             .font(.subheadline)
-                        Text("\(summary.completed) of \(summary.total) requirements completed")
+                        Text("\(summary.completed) of \(summary.total) requirements")
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .fontWeight(.medium)
+                            .foregroundColor(.primary)
                     }
                 } else {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Image(systemName: "checklist")
-                            .foregroundColor(.secondary.opacity(0.6))
+                            .foregroundColor(.secondary.opacity(0.5))
                             .font(.subheadline)
                         Text("No requirements defined")
                             .font(.subheadline)
@@ -354,22 +337,28 @@ struct CollegeRowView: View {
                 }
                 
                 if let notes = college.notes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    HStack(alignment: .top, spacing: 6) {
+                    HStack(alignment: .top, spacing: 5) {
                         Image(systemName: "note.text")
                             .foregroundColor(.secondary)
-                            .font(.subheadline)
+                            .font(.caption)
                             .padding(.top, 1)
                         Text(notes.replacingOccurrences(of: "\n", with: " "))
-                            .font(.subheadline)
+                            .font(.caption)
                             .foregroundColor(.secondary)
                             .lineLimit(2)
                     }
+                } else {
+                    Text("No notes")
+                        .font(.caption)
+                        .foregroundColor(.secondary.opacity(0.7))
                 }
             }
-            .padding(.top, 2)
+            .frame(minWidth: 200, alignment: .leading)
+            
+            Spacer(minLength: 8)
         }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 6)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 4)
         .contentShape(Rectangle())
     }
     
