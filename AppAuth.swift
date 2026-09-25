@@ -1,6 +1,56 @@
 import SwiftUI
 import Supabase
 import Observation
+#if DEBUG
+import Security
+
+enum DevAccountPasswordResolver {
+    static let keychainService = "com.luh.app.devaccount"
+    static let keychainAccount = "devdevluh@gmail.com"
+    
+    static func getPassword() -> String? {
+        // 1. Check environment variable from Xcode Scheme
+        if let envPass = ProcessInfo.processInfo.environment["DEV_ACCOUNT_PASSWORD"], !envPass.isEmpty {
+            return envPass
+        }
+        
+        // 2. Check local macOS Keychain
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+           let data = item as? Data,
+           let pass = String(data: data, encoding: .utf8),
+           !pass.isEmpty {
+            return pass
+        }
+        return nil
+    }
+    
+    static func savePasswordToKeychain(_ pass: String) {
+        guard let data = pass.data(using: .utf8) else { return }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount
+        ]
+        SecItemDelete(query as CFDictionary)
+        
+        let attributes: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+            kSecValueData as String: data
+        ]
+        SecItemAdd(attributes as CFDictionary, nil)
+    }
+}
+#endif
 
 @Observable
 @MainActor
@@ -14,29 +64,24 @@ final class AuthViewModel {
     var authEventSubscription: Task<Void, Never>?
     
     #if DEBUG
-    var isDevBypass = false
-    
-    func enterDevBypass() {
-        self.isDevBypass = true
-        self.currentProfile = Profile(
-            id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
-            displayName: "Dev Tester (Local Bypass)",
-            friendCode: "DEV-0001",
-            shareMyColleges: true,
-            createdAt: Date()
-        )
-        self.isAuthenticated = true
+    func authenticateDevAccount(password: String) async throws {
+        isLoading = true
+        errorMessage = nil
+        do {
+            try await SupabaseManager.client.auth.signIn(email: "devdevluh@gmail.com", password: password)
+            // authStateChanges listener will automatically handle session updates and fetch profile
+        } catch {
+            errorMessage = "Dev sign-in failed: \(error.localizedDescription)"
+            isLoading = false
+            throw error
+        }
+        isLoading = false
     }
     #endif
     
     private init() {
         authEventSubscription = Task {
             for await (_, session) in SupabaseManager.client.auth.authStateChanges {
-                #if DEBUG
-                if self.isDevBypass {
-                    continue
-                }
-                #endif
                 self.isAuthenticated = session != nil
                 if session != nil {
                     await self.fetchProfile()
@@ -48,9 +93,6 @@ final class AuthViewModel {
     }
     
     func checkSession() async {
-        #if DEBUG
-        if isDevBypass { return }
-        #endif
         do {
             _ = try await SupabaseManager.client.auth.session
             isAuthenticated = true
@@ -77,14 +119,6 @@ final class AuthViewModel {
     }
     
     func signOut() async {
-        #if DEBUG
-        if isDevBypass {
-            isDevBypass = false
-            isAuthenticated = false
-            currentProfile = nil
-            return
-        }
-        #endif
         do {
             try await SupabaseManager.client.auth.signOut()
             isAuthenticated = false
@@ -101,6 +135,14 @@ struct AuthView: View {
     @State private var isSignUp = false
     @State private var isLoading = false
     @State private var errorMessage: String?
+    
+    #if DEBUG
+    @State private var showingDevPasswordSheet = false
+    @State private var devInputPassword = ""
+    @State private var rememberInKeychain = true
+    @State private var devSheetError: String? = nil
+    @State private var isDevSigningIn = false
+    #endif
     
     var body: some View {
         VStack(spacing: 20) {
@@ -150,7 +192,7 @@ struct AuthView: View {
             
             VStack(spacing: 6) {
                 Button(action: {
-                    AuthViewModel.shared.enterDevBypass()
+                    handleDevBypassAction()
                 }) {
                     HStack(spacing: 6) {
                         Image(systemName: "wrench.and.screwdriver")
@@ -160,11 +202,15 @@ struct AuthView: View {
                 }
                 .buttonStyle(.bordered)
                 .tint(.orange)
+                .disabled(isLoading || AuthViewModel.shared.isLoading)
                 
-                Text("DEBUG ONLY • Enters app without Supabase email verification")
+                Text("DEBUG ONLY • Authenticates real dev account (devdevluh@gmail.com)")
                     .font(.caption2)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
+            }
+            .sheet(isPresented: $showingDevPasswordSheet) {
+                devPasswordSheetView
             }
             #endif
         }
@@ -178,7 +224,6 @@ struct AuthView: View {
         do {
             if isSignUp {
                 try await SupabaseManager.client.auth.signUp(email: email, password: password)
-                // Assuming sign up auto signs in if email confirmation is disabled
             } else {
                 try await SupabaseManager.client.auth.signIn(email: email, password: password)
             }
@@ -187,4 +232,82 @@ struct AuthView: View {
         }
         isLoading = false
     }
+    
+    #if DEBUG
+    private func handleDevBypassAction() {
+        if let resolvedPassword = DevAccountPasswordResolver.getPassword() {
+            Task {
+                do {
+                    try await AuthViewModel.shared.authenticateDevAccount(password: resolvedPassword)
+                } catch {
+                    errorMessage = "Dev sign-in failed: \(error.localizedDescription)"
+                    showingDevPasswordSheet = true
+                }
+            }
+        } else {
+            devSheetError = nil
+            showingDevPasswordSheet = true
+        }
+    }
+    
+    private var devPasswordSheetView: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Development Account Sign-In")
+                    .font(.headline)
+                
+                Text("Authenticating with real Supabase development account:\n**devdevluh@gmail.com**")
+                    .font(.callout)
+                    .foregroundColor(.secondary)
+                
+                SecureField("Enter dev account password", text: $devInputPassword)
+                    .textFieldStyle(.roundedBorder)
+                
+                Toggle("Remember in macOS Keychain", isOn: $rememberInKeychain)
+                    .font(.subheadline)
+                
+                Text("Tip: You can also set **DEV_ACCOUNT_PASSWORD** in your Xcode Scheme Environment Variables to sign in with a single click without prompting.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                
+                if let devSheetError {
+                    Text(devSheetError)
+                        .font(.caption)
+                        .foregroundColor(.red)
+                }
+                
+                Spacer()
+            }
+            .padding()
+            .frame(width: 380, height: 260)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        showingDevPasswordSheet = false
+                    }
+                    .disabled(isDevSigningIn)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Sign In") {
+                        Task {
+                            isDevSigningIn = true
+                            devSheetError = nil
+                            do {
+                                try await AuthViewModel.shared.authenticateDevAccount(password: devInputPassword)
+                                if rememberInKeychain {
+                                    DevAccountPasswordResolver.savePasswordToKeychain(devInputPassword)
+                                }
+                                showingDevPasswordSheet = false
+                            } catch {
+                                devSheetError = error.localizedDescription
+                            }
+                            isDevSigningIn = false
+                        }
+                    }
+                    .disabled(devInputPassword.isEmpty || isDevSigningIn)
+                }
+            }
+        }
+    }
+    #endif
 }
