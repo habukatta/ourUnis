@@ -13,9 +13,30 @@ final class AuthViewModel {
     var errorMessage: String?
     var authEventSubscription: Task<Void, Never>?
     
+    #if DEBUG
+    var isDevBypass = false
+    
+    func enterDevBypass() {
+        self.isDevBypass = true
+        self.currentProfile = Profile(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+            displayName: "Dev Tester (Local Bypass)",
+            friendCode: "DEV-0001",
+            shareMyColleges: true,
+            createdAt: Date()
+        )
+        self.isAuthenticated = true
+    }
+    #endif
+    
     private init() {
         authEventSubscription = Task {
             for await (_, session) in SupabaseManager.client.auth.authStateChanges {
+                #if DEBUG
+                if self.isDevBypass {
+                    continue
+                }
+                #endif
                 self.isAuthenticated = session != nil
                 if session != nil {
                     await self.fetchProfile()
@@ -27,6 +48,9 @@ final class AuthViewModel {
     }
     
     func checkSession() async {
+        #if DEBUG
+        if isDevBypass { return }
+        #endif
         do {
             _ = try await SupabaseManager.client.auth.session
             isAuthenticated = true
@@ -53,6 +77,14 @@ final class AuthViewModel {
     }
     
     func signOut() async {
+        #if DEBUG
+        if isDevBypass {
+            isDevBypass = false
+            isAuthenticated = false
+            currentProfile = nil
+            return
+        }
+        #endif
         do {
             try await SupabaseManager.client.auth.signOut()
             isAuthenticated = false
@@ -111,6 +143,30 @@ struct AuthView: View {
             }
             .buttonStyle(.plain)
             .foregroundColor(.blue)
+            
+            #if DEBUG
+            Divider()
+                .padding(.vertical, 4)
+            
+            VStack(spacing: 6) {
+                Button(action: {
+                    AuthViewModel.shared.enterDevBypass()
+                }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "wrench.and.screwdriver")
+                        Text("Dev Bypass (Local Testing)")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.orange)
+                
+                Text("DEBUG ONLY • Enters app without Supabase email verification")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            #endif
         }
         .padding()
         .frame(width: 350)
