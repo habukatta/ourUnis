@@ -32,6 +32,26 @@ CREATE OR REPLACE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE PROCEDURE public.handle_new_user();
 
+-- Connections
+CREATE TABLE connections (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user1_id UUID REFERENCES profiles(id) NOT NULL,
+  user2_id UUID REFERENCES profiles(id) NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  UNIQUE(user1_id, user2_id),
+  CHECK (user1_id < user2_id)
+);
+ALTER TABLE connections ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Users can view own connections" ON connections
+  FOR SELECT USING (auth.uid() = user1_id OR auth.uid() = user2_id);
+
+CREATE POLICY "Users can insert connections" ON connections
+  FOR INSERT WITH CHECK (auth.uid() = user1_id OR auth.uid() = user2_id);
+
+CREATE POLICY "Users can delete connections" ON connections
+  FOR DELETE USING (auth.uid() = user1_id OR auth.uid() = user2_id);
+
 -- Tasks
 CREATE TABLE tasks (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -40,12 +60,14 @@ CREATE TABLE tasks (
   notes TEXT,
   due_date TIMESTAMP WITH TIME ZONE,
   is_completed BOOLEAN DEFAULT false,
-  category TEXT NOT NULL, -- 'Schoolwork', 'Personal'
-  priority INT DEFAULT 0, -- 0: Low, 1: Medium, 2: High
+  category TEXT NOT NULL,
+  priority INT DEFAULT 0,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 ALTER TABLE tasks ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "Users can manage own tasks" ON tasks FOR ALL USING (auth.uid() = user_id);
+
+CREATE POLICY "Users can manage own tasks" ON tasks
+  FOR ALL USING (auth.uid() = user_id);
 
 -- Private Colleges
 CREATE TABLE private_colleges (
@@ -61,30 +83,28 @@ CREATE TABLE private_colleges (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 ALTER TABLE private_colleges ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "Users can manage own colleges" ON private_colleges FOR ALL USING (auth.uid() = user_id);
-CREATE POLICY "Connected users can view if sharing enabled" ON private_colleges FOR SELECT
-  USING (
+
+CREATE POLICY "Users can manage own colleges" ON private_colleges
+  FOR ALL USING (auth.uid() = user_id);
+
+CREATE POLICY "Connected users can view if sharing enabled" ON private_colleges
+  FOR SELECT USING (
     EXISTS (
-      SELECT 1 FROM profiles WHERE id = private_colleges.user_id AND share_my_colleges = true
-    ) AND
+      SELECT 1
+      FROM profiles
+      WHERE id = private_colleges.user_id
+        AND share_my_colleges = true
+    )
+    AND
     EXISTS (
-      SELECT 1 FROM connections c WHERE (c.user1_id = auth.uid() AND c.user2_id = private_colleges.user_id) OR (c.user1_id = private_colleges.user_id AND c.user2_id = auth.uid())
+      SELECT 1
+      FROM connections c
+      WHERE
+        (c.user1_id = auth.uid() AND c.user2_id = private_colleges.user_id)
+        OR
+        (c.user1_id = private_colleges.user_id AND c.user2_id = auth.uid())
     )
   );
-
--- Connections
-CREATE TABLE connections (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-  user1_id UUID REFERENCES profiles(id) NOT NULL,
-  user2_id UUID REFERENCES profiles(id) NOT NULL,
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
-  UNIQUE(user1_id, user2_id),
-  CHECK (user1_id < user2_id) -- Enforce ordering to prevent duplicates like (A,B) and (B,A)
-);
-ALTER TABLE connections ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "Users can view own connections" ON connections FOR SELECT USING (auth.uid() = user1_id OR auth.uid() = user2_id);
-CREATE POLICY "Users can insert connections" ON connections FOR INSERT WITH CHECK (auth.uid() = user1_id OR auth.uid() = user2_id);
-CREATE POLICY "Users can delete connections" ON connections FOR DELETE USING (auth.uid() = user1_id OR auth.uid() = user2_id);
 
 -- Shared Colleges
 CREATE TABLE shared_colleges (
@@ -95,11 +115,16 @@ CREATE TABLE shared_colleges (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 ALTER TABLE shared_colleges ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "Connection members can manage shared colleges" ON shared_colleges FOR ALL USING (
-  EXISTS (
-    SELECT 1 FROM connections c WHERE c.id = shared_colleges.connection_id AND (c.user1_id = auth.uid() OR c.user2_id = auth.uid())
-  )
-);
+
+CREATE POLICY "Connection members can manage shared colleges" ON shared_colleges
+  FOR ALL USING (
+    EXISTS (
+      SELECT 1
+      FROM connections c
+      WHERE c.id = shared_colleges.connection_id
+        AND (c.user1_id = auth.uid() OR c.user2_id = auth.uid())
+    )
+  );
 
 -- Shared College Progress (per user)
 CREATE TABLE shared_college_progress (
@@ -109,14 +134,20 @@ CREATE TABLE shared_college_progress (
   PRIMARY KEY (shared_college_id, user_id)
 );
 ALTER TABLE shared_college_progress ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "Connection members can manage their own progress" ON shared_college_progress FOR ALL USING (auth.uid() = user_id);
-CREATE POLICY "Connection members can view partner progress" ON shared_college_progress FOR SELECT USING (
-  EXISTS (
-    SELECT 1 FROM shared_colleges sc
-    JOIN connections c ON sc.connection_id = c.id
-    WHERE sc.id = shared_college_progress.shared_college_id AND (c.user1_id = auth.uid() OR c.user2_id = auth.uid())
-  )
-);
+
+CREATE POLICY "Connection members can manage their own progress" ON shared_college_progress
+  FOR ALL USING (auth.uid() = user_id);
+
+CREATE POLICY "Connection members can view partner progress" ON shared_college_progress
+  FOR SELECT USING (
+    EXISTS (
+      SELECT 1
+      FROM shared_colleges sc
+      JOIN connections c ON sc.connection_id = c.id
+      WHERE sc.id = shared_college_progress.shared_college_id
+        AND (c.user1_id = auth.uid() OR c.user2_id = auth.uid())
+    )
+  );
 
 -- Votes
 CREATE TABLE votes (
@@ -126,11 +157,17 @@ CREATE TABLE votes (
   PRIMARY KEY (shared_college_id, user_id)
 );
 ALTER TABLE votes ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "Connection members can manage their own votes" ON votes FOR ALL USING (auth.uid() = user_id);
-CREATE POLICY "Connection members can view partner votes" ON votes FOR SELECT USING (
-  EXISTS (
-    SELECT 1 FROM shared_colleges sc
-    JOIN connections c ON sc.connection_id = c.id
-    WHERE sc.id = votes.shared_college_id AND (c.user1_id = auth.uid() OR c.user2_id = auth.uid())
-  )
-);
+
+CREATE POLICY "Connection members can manage their own votes" ON votes
+  FOR ALL USING (auth.uid() = user_id);
+
+CREATE POLICY "Connection members can view partner votes" ON votes
+  FOR SELECT USING (
+    EXISTS (
+      SELECT 1
+      FROM shared_colleges sc
+      JOIN connections c ON sc.connection_id = c.id
+      WHERE sc.id = votes.shared_college_id
+        AND (c.user1_id = auth.uid() OR c.user2_id = auth.uid())
+    )
+  );
