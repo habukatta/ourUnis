@@ -184,17 +184,102 @@ nonisolated struct TaskItem: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+nonisolated public enum CollegeProgressStatus: String, CaseIterable, Identifiable, Sendable {
+    case notStarted = "Not Started"
+    case inProgress = "In Progress"
+    case readyToSubmit = "Ready to Submit"
+    case submitted = "Submitted"
+    case accepted = "Accepted"
+    case deferred = "Deferred"
+    case waitlisted = "Waitlisted"
+    case declined = "Declined"
+    case withdrawn = "Withdrawn"
+    
+    public var id: String { rawValue }
+}
+
+nonisolated public enum CommonAppOption: String, CaseIterable, Identifiable, Sendable {
+    case onCommonApp = "On Common App"
+    case notOnCommonApp = "Not on Common App"
+    case inProgress = "In Progress on Common App"
+    case submitted = "Submitted via Common App"
+    
+    public var id: String { rawValue }
+}
+
+nonisolated public struct RequirementItem: Identifiable, Hashable, Sendable {
+    public var id = UUID()
+    public var title: String
+    public var isCompleted: Bool
+    
+    public init(id: UUID = UUID(), title: String, isCompleted: Bool) {
+        self.id = id
+        self.title = title
+        self.isCompleted = isCompleted
+    }
+    
+    public static func parse(_ raw: String?) -> [RequirementItem] {
+        guard let raw = raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return []
+        }
+        let lines = raw.components(separatedBy: .newlines)
+        var items: [RequirementItem] = []
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            if trimmed.hasPrefix("[x] ") || trimmed.hasPrefix("[X] ") {
+                items.append(RequirementItem(title: String(trimmed.dropFirst(4)), isCompleted: true))
+            } else if trimmed.hasPrefix("[ ] ") {
+                items.append(RequirementItem(title: String(trimmed.dropFirst(4)), isCompleted: false))
+            } else {
+                items.append(RequirementItem(title: trimmed, isCompleted: false))
+            }
+        }
+        return items
+    }
+    
+    public static func format(_ items: [RequirementItem]) -> String {
+        items.map { item in
+            "[\(item.isCompleted ? "x" : " ")] \(item.title)"
+        }.joined(separator: "\n")
+    }
+}
+
 nonisolated struct PrivateCollege: Codable, Identifiable, Hashable, Sendable {
     var id: UUID?
     var userId: UUID?
     var name: String
-    var appOpenDate: String?
-    var appDeadline: String?
+    var appOpenDate: Date?
+    var appDeadline: Date?
     var commonAppStatus: String?
     var progressStatus: String?
     var requirements: String?
     var notes: String?
     var createdAt: Date?
+    
+    init(
+        id: UUID? = nil,
+        userId: UUID? = nil,
+        name: String,
+        appOpenDate: Date? = nil,
+        appDeadline: Date? = nil,
+        commonAppStatus: String? = "On Common App",
+        progressStatus: String? = "Not Started",
+        requirements: String? = nil,
+        notes: String? = nil,
+        createdAt: Date? = nil
+    ) {
+        self.id = id
+        self.userId = userId
+        self.name = name
+        self.appOpenDate = appOpenDate
+        self.appDeadline = appDeadline
+        self.commonAppStatus = commonAppStatus
+        self.progressStatus = progressStatus
+        self.requirements = requirements
+        self.notes = notes
+        self.createdAt = createdAt
+    }
     
     enum CodingKeys: String, CodingKey {
         case id
@@ -206,6 +291,124 @@ nonisolated struct PrivateCollege: Codable, Identifiable, Hashable, Sendable {
         case progressStatus = "progress_status"
         case requirements, notes
         case createdAt = "created_at"
+    }
+    
+    private static let iso8601WithFractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    
+    private static let iso8601Standard: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+    
+    private static let dateOnlyFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter
+    }()
+    
+    private static func parseDate(from string: String) -> Date? {
+        if let date = dateOnlyFormatter.date(from: string) { return date }
+        if let date = iso8601WithFractional.date(from: string) { return date }
+        if let date = iso8601Standard.date(from: string) { return date }
+        return nil
+    }
+    
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id)
+        self.userId = try container.decodeIfPresent(UUID.self, forKey: .userId)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.commonAppStatus = try container.decodeIfPresent(String.self, forKey: .commonAppStatus)
+        self.progressStatus = try container.decodeIfPresent(String.self, forKey: .progressStatus)
+        self.requirements = try container.decodeIfPresent(String.self, forKey: .requirements)
+        self.notes = try container.decodeIfPresent(String.self, forKey: .notes)
+        
+        if let date = try? container.decodeIfPresent(Date.self, forKey: .appOpenDate) {
+            self.appOpenDate = date
+        } else if let dateStr = try? container.decodeIfPresent(String.self, forKey: .appOpenDate) {
+            self.appOpenDate = Self.parseDate(from: dateStr)
+        } else if let timestamp = try? container.decodeIfPresent(Double.self, forKey: .appOpenDate) {
+            self.appOpenDate = Date(timeIntervalSince1970: timestamp)
+        } else {
+            self.appOpenDate = nil
+        }
+        
+        if let date = try? container.decodeIfPresent(Date.self, forKey: .appDeadline) {
+            self.appDeadline = date
+        } else if let dateStr = try? container.decodeIfPresent(String.self, forKey: .appDeadline) {
+            self.appDeadline = Self.parseDate(from: dateStr)
+        } else if let timestamp = try? container.decodeIfPresent(Double.self, forKey: .appDeadline) {
+            self.appDeadline = Date(timeIntervalSince1970: timestamp)
+        } else {
+            self.appDeadline = nil
+        }
+        
+        if let date = try? container.decodeIfPresent(Date.self, forKey: .createdAt) {
+            self.createdAt = date
+        } else if let dateStr = try? container.decodeIfPresent(String.self, forKey: .createdAt) {
+            self.createdAt = Self.parseDate(from: dateStr)
+        } else if let timestamp = try? container.decodeIfPresent(Double.self, forKey: .createdAt) {
+            self.createdAt = Date(timeIntervalSince1970: timestamp)
+        } else {
+            self.createdAt = nil
+        }
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(id, forKey: .id)
+        try container.encodeIfPresent(userId, forKey: .userId)
+        try container.encode(name, forKey: .name)
+        
+        if let appOpenDate = appOpenDate {
+            let str = Self.dateOnlyFormatter.string(from: appOpenDate)
+            try container.encode(str, forKey: .appOpenDate)
+        } else {
+            try container.encodeNil(forKey: .appOpenDate)
+        }
+        
+        if let appDeadline = appDeadline {
+            let str = Self.dateOnlyFormatter.string(from: appDeadline)
+            try container.encode(str, forKey: .appDeadline)
+        } else {
+            try container.encodeNil(forKey: .appDeadline)
+        }
+        
+        if let commonAppStatus = commonAppStatus {
+            try container.encode(commonAppStatus, forKey: .commonAppStatus)
+        } else {
+            try container.encodeNil(forKey: .commonAppStatus)
+        }
+        
+        if let progressStatus = progressStatus {
+            try container.encode(progressStatus, forKey: .progressStatus)
+        } else {
+            try container.encodeNil(forKey: .progressStatus)
+        }
+        
+        if let requirements = requirements {
+            try container.encode(requirements, forKey: .requirements)
+        } else {
+            try container.encodeNil(forKey: .requirements)
+        }
+        
+        if let notes = notes {
+            try container.encode(notes, forKey: .notes)
+        } else {
+            try container.encodeNil(forKey: .notes)
+        }
+        
+        if let createdAt = createdAt {
+            let str = Self.iso8601Standard.string(from: createdAt)
+            try container.encode(str, forKey: .createdAt)
+        }
     }
 }
 
