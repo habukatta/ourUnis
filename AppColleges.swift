@@ -233,59 +233,71 @@ struct CollegeRowView: View {
     }
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Header: College Name & Badges
-            HStack(alignment: .center, spacing: 8) {
-                Text(college.name)
-                    .font(.title3)
-                    .fontWeight(.bold)
-                    .foregroundColor(.primary)
-                
-                Spacer()
+        VStack(alignment: .leading, spacing: 12) {
+            // 1. Top Section: College Name in its own clear area
+            Text(college.name)
+                .font(.title3)
+                .fontWeight(.bold)
+                .foregroundColor(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            
+            // 2. Badges Section on separate line
+            HStack(spacing: 8) {
+                if let status = college.progressStatus, !status.isEmpty {
+                    ProgressBadge(status: status)
+                }
                 
                 if let commonApp = college.commonAppStatus, !commonApp.isEmpty {
                     CommonAppBadge(status: commonApp)
                 }
                 
-                if let status = college.progressStatus, !status.isEmpty {
-                    ProgressBadge(status: status)
-                }
+                Spacer()
             }
             
-            // Dates & Timeline Section (Always displays actual dates entered)
-            VStack(alignment: .leading, spacing: 6) {
+            // 3. Application Dates Area (Visually distinct box with breathing room)
+            VStack(alignment: .leading, spacing: 8) {
                 // Application Opening Date
                 if let openDate = college.appOpenDate {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Image(systemName: "calendar.badge.clock")
                             .foregroundColor(.blue)
-                            .frame(width: 16)
+                            .font(.body)
+                            .frame(width: 18)
                         
                         Text("Opens: \(openDate, format: .dateTime.month(.wide).day().year())")
                             .font(.subheadline)
                             .fontWeight(.medium)
+                            .foregroundColor(.primary)
                         
                         Text("• \(openDateSupplementary(openDate))")
                             .font(.caption)
+                            .fontWeight(.medium)
                             .foregroundColor(openDateColor(openDate))
+                        
+                        Spacer()
                     }
                 } else {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Image(systemName: "calendar.badge.clock")
-                            .foregroundColor(.secondary.opacity(0.6))
-                            .frame(width: 16)
+                            .foregroundColor(.secondary.opacity(0.5))
+                            .font(.body)
+                            .frame(width: 18)
+                        
                         Text("Opening Date: Not specified")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
+                        
+                        Spacer()
                     }
                 }
                 
                 // Application Deadline
                 if let deadline = college.appDeadline {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Image(systemName: "calendar")
                             .foregroundColor(isOverdue(deadline) ? .red : .primary)
-                            .frame(width: 16)
+                            .font(.body)
+                            .frame(width: 18)
                         
                         Text("Deadline: \(deadline, format: .dateTime.month(.wide).day().year())")
                             .font(.subheadline)
@@ -296,52 +308,68 @@ struct CollegeRowView: View {
                             .font(.caption)
                             .fontWeight(.medium)
                             .foregroundColor(deadlineColor(deadline))
+                        
+                        Spacer()
                     }
                 } else {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Image(systemName: "calendar")
-                            .foregroundColor(.secondary.opacity(0.6))
-                            .frame(width: 16)
+                            .foregroundColor(.secondary.opacity(0.5))
+                            .font(.body)
+                            .frame(width: 18)
+                        
                         Text("Deadline: Not specified")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
+                        
+                        Spacer()
                     }
                 }
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
+            .cornerRadius(8)
             
-            // Footer: Requirements Summary & Notes Preview
-            HStack(spacing: 16) {
+            // 4. Lower Section: Requirements Completion & Notes
+            VStack(alignment: .leading, spacing: 6) {
                 if let summary = reqSummary {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 6) {
                         Image(systemName: summary.completed == summary.total ? "checkmark.circle.fill" : "checklist")
                             .foregroundColor(summary.completed == summary.total ? .green : .blue)
+                            .font(.subheadline)
                         Text("\(summary.completed) of \(summary.total) requirements completed")
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundColor(.secondary)
                     }
                 } else {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 6) {
                         Image(systemName: "checklist")
                             .foregroundColor(.secondary.opacity(0.6))
+                            .font(.subheadline)
                         Text("No requirements defined")
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundColor(.secondary)
                     }
                 }
                 
                 if let notes = college.notes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    HStack(spacing: 4) {
+                    HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "note.text")
                             .foregroundColor(.secondary)
+                            .font(.subheadline)
+                            .padding(.top, 1)
                         Text(notes.replacingOccurrences(of: "\n", with: " "))
-                            .font(.caption)
+                            .font(.subheadline)
                             .foregroundColor(.secondary)
-                            .lineLimit(1)
+                            .lineLimit(2)
                     }
                 }
             }
+            .padding(.top, 2)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 6)
         .contentShape(Rectangle())
     }
     
@@ -504,21 +532,6 @@ struct CollegeDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                // Obvious Navigation Breadcrumb / Back Button at top of content
-                Button {
-                    dismiss()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "chevron.left")
-                            .font(.body.weight(.semibold))
-                        Text("Back to My Colleges")
-                            .font(.body)
-                    }
-                    .foregroundColor(.accentColor)
-                }
-                .buttonStyle(.plain)
-                .padding(.bottom, 2)
-                
                 // Header card
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -850,20 +863,6 @@ struct CollegeDetailView: View {
         }
         .navigationTitle(college.name)
         .toolbar {
-            // Standard macOS Navigation Back Button
-            ToolbarItem(placement: .navigation) {
-                Button {
-                    dismiss()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                            .fontWeight(.semibold)
-                        Text("My Colleges")
-                    }
-                }
-                .help("Back to My Colleges")
-            }
-            
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     showingEditSheet = true
