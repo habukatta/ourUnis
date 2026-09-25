@@ -19,6 +19,35 @@ nonisolated struct Profile: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+nonisolated public enum TaskPriority: Int, Codable, CaseIterable, Identifiable, Sendable, Comparable {
+    case low = 0
+    case medium = 1
+    case high = 2
+    
+    public var id: Int { rawValue }
+    
+    public var title: String {
+        switch self {
+        case .low: return "Low"
+        case .medium: return "Medium"
+        case .high: return "High"
+        }
+    }
+    
+    public static func < (lhs: TaskPriority, rhs: TaskPriority) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+    
+    public static func from(value: Int?) -> TaskPriority {
+        guard let value = value else { return .low }
+        switch value {
+        case 2...: return .high
+        case 1: return .medium
+        default: return .low
+        }
+    }
+}
+
 nonisolated struct TaskItem: Codable, Identifiable, Hashable, Sendable {
     var id: UUID?
     var userId: UUID?
@@ -30,6 +59,33 @@ nonisolated struct TaskItem: Codable, Identifiable, Hashable, Sendable {
     var priority: Int
     var createdAt: Date?
     
+    var taskPriority: TaskPriority {
+        get { TaskPriority.from(value: priority) }
+        set { priority = newValue.rawValue }
+    }
+    
+    init(
+        id: UUID? = nil,
+        userId: UUID? = nil,
+        title: String,
+        notes: String? = nil,
+        dueDate: Date? = nil,
+        isCompleted: Bool = false,
+        category: String = "Schoolwork",
+        priority: Int = 0,
+        createdAt: Date? = nil
+    ) {
+        self.id = id
+        self.userId = userId
+        self.title = title
+        self.notes = notes
+        self.dueDate = dueDate
+        self.isCompleted = isCompleted
+        self.category = category
+        self.priority = priority
+        self.createdAt = createdAt
+    }
+    
     enum CodingKeys: String, CodingKey {
         case id
         case userId = "user_id"
@@ -38,6 +94,93 @@ nonisolated struct TaskItem: Codable, Identifiable, Hashable, Sendable {
         case isCompleted = "is_completed"
         case category, priority
         case createdAt = "created_at"
+    }
+    
+    private static let iso8601WithFractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    
+    private static let iso8601Standard: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+    
+    private static let dateOnlyFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter
+    }()
+    
+    private static func parseDate(from string: String) -> Date? {
+        if let date = iso8601WithFractional.date(from: string) { return date }
+        if let date = iso8601Standard.date(from: string) { return date }
+        if let date = dateOnlyFormatter.date(from: string) { return date }
+        return nil
+    }
+    
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id)
+        self.userId = try container.decodeIfPresent(UUID.self, forKey: .userId)
+        self.title = try container.decode(String.self, forKey: .title)
+        self.notes = try container.decodeIfPresent(String.self, forKey: .notes)
+        self.isCompleted = try container.decodeIfPresent(Bool.self, forKey: .isCompleted) ?? false
+        self.category = try container.decodeIfPresent(String.self, forKey: .category) ?? "Schoolwork"
+        self.priority = try container.decodeIfPresent(Int.self, forKey: .priority) ?? 0
+        
+        if let date = try? container.decodeIfPresent(Date.self, forKey: .dueDate) {
+            self.dueDate = date
+        } else if let dateStr = try? container.decodeIfPresent(String.self, forKey: .dueDate) {
+            self.dueDate = Self.parseDate(from: dateStr)
+        } else if let timestamp = try? container.decodeIfPresent(Double.self, forKey: .dueDate) {
+            self.dueDate = Date(timeIntervalSince1970: timestamp)
+        } else {
+            self.dueDate = nil
+        }
+        
+        if let date = try? container.decodeIfPresent(Date.self, forKey: .createdAt) {
+            self.createdAt = date
+        } else if let dateStr = try? container.decodeIfPresent(String.self, forKey: .createdAt) {
+            self.createdAt = Self.parseDate(from: dateStr)
+        } else if let timestamp = try? container.decodeIfPresent(Double.self, forKey: .createdAt) {
+            self.createdAt = Date(timeIntervalSince1970: timestamp)
+        } else {
+            self.createdAt = nil
+        }
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(id, forKey: .id)
+        try container.encodeIfPresent(userId, forKey: .userId)
+        try container.encode(title, forKey: .title)
+        
+        if let notes = notes {
+            try container.encode(notes, forKey: .notes)
+        } else {
+            try container.encodeNil(forKey: .notes)
+        }
+        
+        if let dueDate = dueDate {
+            let str = Self.iso8601Standard.string(from: dueDate)
+            try container.encode(str, forKey: .dueDate)
+        } else {
+            try container.encodeNil(forKey: .dueDate)
+        }
+        
+        try container.encode(isCompleted, forKey: .isCompleted)
+        try container.encode(category, forKey: .category)
+        try container.encode(priority, forKey: .priority)
+        
+        if let createdAt = createdAt {
+            let str = Self.iso8601Standard.string(from: createdAt)
+            try container.encode(str, forKey: .createdAt)
+        }
     }
 }
 

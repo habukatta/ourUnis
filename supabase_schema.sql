@@ -41,7 +41,7 @@ CREATE TABLE tasks (
   due_date TIMESTAMP WITH TIME ZONE,
   is_completed BOOLEAN DEFAULT false,
   category TEXT NOT NULL, -- 'Schoolwork', 'Personal'
-  priority INT DEFAULT 0,
+  priority INT DEFAULT 0, -- 0: Low, 1: Medium, 2: High
   created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 ALTER TABLE tasks ENABLE ROW LEVEL SECURITY;
