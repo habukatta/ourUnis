@@ -1,6 +1,8 @@
 import SwiftUI
 import Supabase
 
+// MARK: - My Colleges View
+
 struct MyCollegesView: View {
     @State private var colleges: [PrivateCollege] = []
     @State private var showingAddCollege = false
@@ -18,98 +20,105 @@ struct MyCollegesView: View {
     }
     
     var body: some View {
-        VStack(spacing: 0) {
-            if let errorMessage = errorMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundColor(.orange)
-                    Text(errorMessage)
-                        .font(.callout)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    Button("Dismiss") {
-                        self.errorMessage = nil
+        NavigationStack {
+            VStack(spacing: 0) {
+                if let errorMessage = errorMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundColor(.orange)
+                        Text(errorMessage)
+                            .font(.callout)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button("Dismiss") {
+                            self.errorMessage = nil
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundColor(.blue)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundColor(.blue)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Color.orange.opacity(0.12))
                 }
-                .padding()
-                .background(Color.orange.opacity(0.1))
+                
+                if colleges.isEmpty && !isLoading {
+                    VStack(spacing: 18) {
+                        Image(systemName: "building.columns")
+                            .font(.system(size: 54))
+                            .foregroundColor(.secondary)
+                        Text("No Colleges Added Yet")
+                            .font(.title2)
+                            .fontWeight(.semibold)
+                        Text("Keep track of your applications, opening dates, deadlines, Common App status, and requirement checklists in one place.")
+                            .font(.body)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 420)
+                        Button {
+                            showingAddCollege = true
+                        } label: {
+                            Label("Add Your First College", systemImage: "plus")
+                                .padding(.horizontal, 4)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .padding(.top, 4)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding()
+                } else {
+                    List {
+                        ForEach(filteredColleges) { college in
+                            NavigationLink(destination: CollegeDetailView(
+                                college: college,
+                                onUpdate: { updated in
+                                    try await updateCollege(updated)
+                                },
+                                onDelete: { toDelete in
+                                    await deleteCollege(toDelete)
+                                }
+                            )) {
+                                CollegeRowView(college: college)
+                            }
+                            .id(college.id)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    Task { await deleteCollege(college) }
+                                } label: {
+                                    Label("Delete College", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.inset)
+                    .searchable(text: $searchText, prompt: "Search colleges by name...")
+                }
             }
-            
-            if colleges.isEmpty && !isLoading {
-                VStack(spacing: 16) {
-                    Image(systemName: "building.columns")
-                        .font(.system(size: 48))
-                        .foregroundColor(.secondary)
-                    Text("No Colleges Added Yet")
-                        .font(.title2)
-                        .fontWeight(.semibold)
-                    Text("Keep track of your applications, deadlines, Common App status, and requirement checklists in one place.")
-                        .font(.body)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 400)
+            .navigationTitle("My Colleges")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
                     Button {
                         showingAddCollege = true
                     } label: {
-                        Label("Add Your First College", systemImage: "plus")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .padding(.top, 8)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding()
-            } else {
-                List {
-                    ForEach(filteredColleges) { college in
-                        NavigationLink(destination: CollegeDetailView(
-                            college: college,
-                            onUpdate: { updated in
-                                try await updateCollege(updated)
-                            },
-                            onDelete: { toDelete in
-                                await deleteCollege(toDelete)
-                            }
-                        )) {
-                            CollegeRowView(college: college)
-                        }
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                Task { await deleteCollege(college) }
-                            } label: {
-                                Label("Delete College", systemImage: "trash")
-                            }
-                        }
+                        Label("Add College", systemImage: "plus")
                     }
                 }
-                .searchable(text: $searchText, prompt: "Search colleges...")
-            }
-        }
-        .navigationTitle("My Colleges")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showingAddCollege = true
-                } label: {
-                    Label("Add College", systemImage: "plus")
+                ToolbarItem(placement: .automatic) {
+                    Button {
+                        Task { await fetchColleges() }
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(isLoading)
                 }
             }
-            ToolbarItem(placement: .automatic) {
-                Button {
-                    Task { await fetchColleges() }
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-                .disabled(isLoading)
+            .task {
+                await fetchColleges()
             }
-        }
-        .task {
-            await fetchColleges()
-        }
-        .sheet(isPresented: $showingAddCollege) {
-            AddCollegeView { newCollege in
-                try await addCollege(newCollege)
+            .sheet(isPresented: $showingAddCollege) {
+                AddCollegeView { newCollege in
+                    try await addCollege(newCollege)
+                }
             }
         }
     }
@@ -118,17 +127,24 @@ struct MyCollegesView: View {
         isLoading = true
         errorMessage = nil
         do {
-            colleges = try await SupabaseManager.client
+            let fetched: [PrivateCollege] = try await SupabaseManager.client
                 .from("private_colleges")
                 .select()
                 .order("created_at", ascending: false)
                 .execute()
                 .value
+            
+            await MainActor.run {
+                self.colleges = fetched
+                self.isLoading = false
+            }
         } catch {
             print("Error fetching colleges: \(error)")
-            errorMessage = "Failed to load colleges: \(error.localizedDescription)"
+            await MainActor.run {
+                self.errorMessage = "Failed to load colleges: \(error.localizedDescription)"
+                self.isLoading = false
+            }
         }
-        isLoading = false
     }
     
     private func resolveUserId() async -> UUID? {
@@ -156,12 +172,14 @@ struct MyCollegesView: View {
             .value
         
         await MainActor.run {
-            colleges.insert(inserted, at: 0)
+            withAnimation(.easeInOut(duration: 0.2)) {
+                self.colleges.insert(inserted, at: 0)
+            }
         }
     }
     
     private func updateCollege(_ college: PrivateCollege) async throws {
-        guard let id = college.id else { return }
+        let id = college.id
         
         let updated: PrivateCollege = try await SupabaseManager.client
             .from("private_colleges")
@@ -180,7 +198,7 @@ struct MyCollegesView: View {
     }
     
     private func deleteCollege(_ college: PrivateCollege) async {
-        guard let id = college.id else { return }
+        let id = college.id
         do {
             try await SupabaseManager.client
                 .from("private_colleges")
@@ -189,7 +207,9 @@ struct MyCollegesView: View {
                 .execute()
             
             await MainActor.run {
-                colleges.removeAll { $0.id == id }
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    colleges.removeAll { $0.id == id }
+                }
             }
         } catch {
             print("Error deleting college: \(error)")
@@ -200,7 +220,7 @@ struct MyCollegesView: View {
     }
 }
 
-// MARK: - College Row View
+// MARK: - College Row View (List Card)
 
 struct CollegeRowView: View {
     let college: PrivateCollege
@@ -213,74 +233,180 @@ struct CollegeRowView: View {
     }
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center) {
+        VStack(alignment: .leading, spacing: 10) {
+            // Header: College Name & Badges
+            HStack(alignment: .center, spacing: 8) {
                 Text(college.name)
-                    .font(.headline)
-                    .fontWeight(.semibold)
+                    .font(.title3)
+                    .fontWeight(.bold)
+                    .foregroundColor(.primary)
                 
                 Spacer()
                 
-                if let status = college.progressStatus {
-                    ProgressBadge(status: status)
-                }
-            }
-            
-            HStack(spacing: 12) {
-                // Deadline
-                if let deadline = college.appDeadline {
-                    HStack(spacing: 4) {
-                        Image(systemName: "calendar")
-                        Text("Deadline: \(deadline, format: .dateTime.month(.abbreviated).day().year())")
-                        Text("(\(daysRemaining(until: deadline)))")
-                            .foregroundColor(isOverdue(deadline) ? .red : .secondary)
-                    }
-                    .font(.caption)
-                    .foregroundColor(isOverdue(deadline) ? .red : .secondary)
-                } else {
-                    Text("No deadline set")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                
-                // Common App
                 if let commonApp = college.commonAppStatus, !commonApp.isEmpty {
                     CommonAppBadge(status: commonApp)
                 }
                 
-                // Requirements summary
-                if let summary = reqSummary {
-                    HStack(spacing: 3) {
-                        Image(systemName: summary.completed == summary.total ? "checkmark.circle.fill" : "checklist")
-                            .foregroundColor(summary.completed == summary.total ? .green : .secondary)
-                        Text("\(summary.completed)/\(summary.total) reqs")
+                if let status = college.progressStatus, !status.isEmpty {
+                    ProgressBadge(status: status)
+                }
+            }
+            
+            // Dates & Timeline Section (Always displays actual dates entered)
+            VStack(alignment: .leading, spacing: 6) {
+                // Application Opening Date
+                if let openDate = college.appOpenDate {
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar.badge.clock")
+                            .foregroundColor(.blue)
+                            .frame(width: 16)
+                        
+                        Text("Opens: \(openDate, format: .dateTime.month(.wide).day().year())")
+                            .font(.subheadline)
+                            .fontWeight(.medium)
+                        
+                        Text("• \(openDateSupplementary(openDate))")
+                            .font(.caption)
+                            .foregroundColor(openDateColor(openDate))
                     }
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar.badge.clock")
+                            .foregroundColor(.secondary.opacity(0.6))
+                            .frame(width: 16)
+                        Text("Opening Date: Not specified")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                
+                // Application Deadline
+                if let deadline = college.appDeadline {
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar")
+                            .foregroundColor(isOverdue(deadline) ? .red : .primary)
+                            .frame(width: 16)
+                        
+                        Text("Deadline: \(deadline, format: .dateTime.month(.wide).day().year())")
+                            .font(.subheadline)
+                            .fontWeight(.medium)
+                            .foregroundColor(isOverdue(deadline) ? .red : .primary)
+                        
+                        Text("• \(deadlineSupplementary(deadline))")
+                            .font(.caption)
+                            .fontWeight(.medium)
+                            .foregroundColor(deadlineColor(deadline))
+                    }
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar")
+                            .foregroundColor(.secondary.opacity(0.6))
+                            .frame(width: 16)
+                        Text("Deadline: Not specified")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+            
+            // Footer: Requirements Summary & Notes Preview
+            HStack(spacing: 16) {
+                if let summary = reqSummary {
+                    HStack(spacing: 4) {
+                        Image(systemName: summary.completed == summary.total ? "checkmark.circle.fill" : "checklist")
+                            .foregroundColor(summary.completed == summary.total ? .green : .blue)
+                        Text("\(summary.completed) of \(summary.total) requirements completed")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checklist")
+                            .foregroundColor(.secondary.opacity(0.6))
+                        Text("No requirements defined")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                
+                if let notes = college.notes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "note.text")
+                            .foregroundColor(.secondary)
+                        Text(notes.replacingOccurrences(of: "\n", with: " "))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
     }
     
+    // Helpers for dates
     private func isOverdue(_ date: Date) -> Bool {
         Calendar.current.startOfDay(for: date) < Calendar.current.startOfDay(for: Date())
     }
     
-    private func daysRemaining(until deadline: Date) -> String {
+    private func deadlineSupplementary(_ deadline: Date) -> String {
         let calendar = Calendar.current
         let startOfToday = calendar.startOfDay(for: Date())
         let startOfDeadline = calendar.startOfDay(for: deadline)
         let components = calendar.dateComponents([.day], from: startOfToday, to: startOfDeadline)
         guard let days = components.day else { return "" }
         if days < 0 {
-            return "\(abs(days))d ago"
+            return "Overdue by \(abs(days)) day\(abs(days) == 1 ? "" : "s")"
         } else if days == 0 {
-            return "Today"
+            return "Due today"
         } else if days == 1 {
-            return "Tomorrow"
+            return "Due tomorrow"
         } else {
-            return "\(days)d left"
+            return "\(days) days remaining"
+        }
+    }
+    
+    private func deadlineColor(_ deadline: Date) -> Color {
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: Date())
+        let startOfDeadline = calendar.startOfDay(for: deadline)
+        let days = calendar.dateComponents([.day], from: startOfToday, to: startOfDeadline).day ?? 0
+        if days < 0 {
+            return .red
+        } else if days <= 3 {
+            return .orange
+        } else {
+            return .secondary
+        }
+    }
+    
+    private func openDateSupplementary(_ openDate: Date) -> String {
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: Date())
+        let startOfOpen = calendar.startOfDay(for: openDate)
+        let components = calendar.dateComponents([.day], from: startOfToday, to: startOfOpen)
+        guard let days = components.day else { return "" }
+        if days < 0 {
+            return "Opened \(abs(days)) day\(abs(days) == 1 ? "" : "s") ago"
+        } else if days == 0 {
+            return "Opens today"
+        } else if days == 1 {
+            return "Opens tomorrow"
+        } else {
+            return "Opens in \(days) days"
+        }
+    }
+    
+    private func openDateColor(_ openDate: Date) -> Color {
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: Date())
+        let startOfOpen = calendar.startOfDay(for: openDate)
+        let days = calendar.dateComponents([.day], from: startOfToday, to: startOfOpen).day ?? 0
+        if days <= 0 {
+            return .green
+        } else {
+            return .secondary
         }
     }
 }
@@ -306,28 +432,28 @@ struct ProgressBadge: View {
     var iconName: String {
         switch status {
         case "Not Started": return "circle"
-        case "In Progress": return "clock"
-        case "Ready to Submit": return "arrow.up.circle"
-        case "Submitted": return "checkmark.circle"
+        case "In Progress": return "clock.fill"
+        case "Ready to Submit": return "arrow.up.circle.fill"
+        case "Submitted": return "checkmark.circle.fill"
         case "Accepted": return "star.fill"
-        case "Deferred": return "pause.circle"
+        case "Deferred": return "pause.circle.fill"
         case "Waitlisted": return "list.bullet.clipboard"
-        case "Declined": return "xmark.circle"
+        case "Declined": return "xmark.circle.fill"
         case "Withdrawn": return "arrow.uturn.backward"
-        default: return "tag"
+        default: return "tag.fill"
         }
     }
     
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 4) {
             Image(systemName: iconName)
-                .font(.system(size: 8, weight: .bold))
+                .font(.system(size: 9, weight: .bold))
             Text(status)
-                .font(.caption2)
+                .font(.caption)
                 .fontWeight(.semibold)
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
         .background(color.opacity(0.15))
         .foregroundColor(color)
         .clipShape(Capsule())
@@ -342,14 +468,16 @@ struct CommonAppBadge: View {
     }
     
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 4) {
             Image(systemName: isOnCommonApp ? "doc.text.fill" : "doc.text")
+                .font(.system(size: 9))
             Text(status == "On Common App" ? "Common App" : status)
+                .font(.caption)
+                .fontWeight(.medium)
         }
-        .font(.caption2)
-        .padding(.horizontal, 5)
-        .padding(.vertical, 2)
-        .background(isOnCommonApp ? Color.indigo.opacity(0.15) : Color.secondary.opacity(0.12))
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(isOnCommonApp ? Color.indigo.opacity(0.14) : Color.secondary.opacity(0.12))
         .foregroundColor(isOnCommonApp ? .indigo : .secondary)
         .clipShape(Capsule())
     }
@@ -375,16 +503,31 @@ struct CollegeDetailView: View {
     
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 22) {
+                // Obvious Navigation Breadcrumb / Back Button at top of content
+                Button {
+                    dismiss()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.left")
+                            .font(.body.weight(.semibold))
+                        Text("Back to My Colleges")
+                            .font(.body)
+                    }
+                    .foregroundColor(.accentColor)
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 2)
+                
                 // Header card
                 HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text(college.name)
-                            .font(.largeTitle)
-                            .fontWeight(.bold)
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundColor(.primary)
                         
-                        HStack(spacing: 8) {
-                            if let status = college.progressStatus {
+                        HStack(spacing: 10) {
+                            if let status = college.progressStatus, !status.isEmpty {
                                 ProgressBadge(status: status)
                             }
                             if let commonApp = college.commonAppStatus, !commonApp.isEmpty {
@@ -398,137 +541,172 @@ struct CollegeDetailView: View {
                     Button {
                         showingEditSheet = true
                     } label: {
-                        Label("Edit", systemImage: "pencil")
+                        Label("Edit College", systemImage: "pencil")
+                            .padding(.horizontal, 4)
                     }
                     .buttonStyle(.bordered)
+                    .controlSize(.regular)
                 }
-                .padding()
+                .padding(18)
                 .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(10)
+                .cornerRadius(12)
                 
                 if let errorMessage {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundColor(.red)
                         Text(errorMessage)
-                            .font(.callout)
+                            .font(.body)
                             .foregroundColor(.red)
                     }
-                    .padding()
-                    .background(Color.red.opacity(0.1))
+                    .padding(12)
+                    .background(Color.red.opacity(0.12))
                     .cornerRadius(8)
                 }
                 
-                // Key Dates Section
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Application Timeline")
-                        .font(.headline)
+                // Key Dates Section (Always shows entered dates)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "calendar")
+                            .font(.title3)
+                            .foregroundColor(.accentColor)
+                        Text("Application Timeline")
+                            .font(.title3)
+                            .fontWeight(.semibold)
+                    }
                     
                     HStack(spacing: 20) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Opens")
-                                .font(.caption)
+                        // Opening Date
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Application Opens")
+                                .font(.subheadline)
                                 .foregroundColor(.secondary)
+                            
                             if let openDate = college.appOpenDate {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "calendar.badge.clock")
-                                    Text(openDate, format: .dateTime.month(.wide).day().year())
-                                }
-                                .font(.body)
+                                Text(openDate, format: .dateTime.month(.wide).day().year())
+                                    .font(.title3)
+                                    .fontWeight(.semibold)
+                                    .foregroundColor(.primary)
+                                
+                                Text(openDateCountdownText(for: openDate))
+                                    .font(.subheadline)
+                                    .fontWeight(.medium)
+                                    .foregroundColor(openDateStatusColor(openDate))
                             } else {
                                 Text("Not specified")
                                     .font(.body)
                                     .foregroundColor(.secondary)
+                                Text("No opening date set yet")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                        .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
-                        .cornerRadius(8)
+                        .padding(14)
+                        .background(Color(NSColor.windowBackgroundColor))
+                        .cornerRadius(10)
                         
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Deadline")
-                                .font(.caption)
+                        // Deadline
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Application Deadline")
+                                .font(.subheadline)
                                 .foregroundColor(.secondary)
+                            
                             if let deadline = college.appDeadline {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "calendar")
-                                    Text(deadline, format: .dateTime.month(.wide).day().year())
-                                }
-                                .font(.body)
-                                .fontWeight(.medium)
+                                Text(deadline, format: .dateTime.month(.wide).day().year())
+                                    .font(.title3)
+                                    .fontWeight(.semibold)
+                                    .foregroundColor(isOverdue(deadline) ? .red : .primary)
                                 
-                                Text(countdownText(for: deadline))
-                                    .font(.caption)
+                                Text(deadlineCountdownText(for: deadline))
+                                    .font(.subheadline)
+                                    .fontWeight(.medium)
                                     .foregroundColor(isOverdue(deadline) ? .red : .blue)
                             } else {
                                 Text("Not specified")
                                     .font(.body)
                                     .foregroundColor(.secondary)
+                                Text("No deadline set yet")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                        .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
-                        .cornerRadius(8)
+                        .padding(14)
+                        .background(Color(NSColor.windowBackgroundColor))
+                        .cornerRadius(10)
                     }
                 }
-                .padding()
+                .padding(18)
                 .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(10)
+                .cornerRadius(12)
                 
-                // Status & Quick Change Section
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Application Status")
-                        .font(.headline)
-                    
-                    HStack(spacing: 16) {
-                        Text("Current Progress:")
-                            .foregroundColor(.secondary)
-                        
-                        Picker("", selection: Binding(
-                            get: { college.progressStatus ?? "Not Started" },
-                            set: { newStatus in
-                                Task { await updateProgressStatus(newStatus) }
-                            }
-                        )) {
-                            ForEach(CollegeProgressStatus.allCases) { s in
-                                Text(s.rawValue).tag(s.rawValue)
-                            }
-                        }
-                        .frame(width: 180)
-                        
-                        Spacer()
+                // Status & Common App Section
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "flag.fill")
+                            .font(.title3)
+                            .foregroundColor(.accentColor)
+                        Text("Application Status & Method")
+                            .font(.title3)
+                            .fontWeight(.semibold)
                     }
                     
-                    HStack(spacing: 16) {
-                        Text("Common App:")
-                            .foregroundColor(.secondary)
-                        
-                        Picker("", selection: Binding(
-                            get: { college.commonAppStatus ?? "On Common App" },
-                            set: { newStatus in
-                                Task { await updateCommonAppStatus(newStatus) }
+                    HStack(spacing: 24) {
+                        HStack(spacing: 12) {
+                            Text("Progress:")
+                                .font(.body)
+                                .foregroundColor(.secondary)
+                            
+                            Picker("", selection: Binding(
+                                get: { college.progressStatus ?? "Not Started" },
+                                set: { newStatus in
+                                    Task { await updateProgressStatus(newStatus) }
+                                }
+                            )) {
+                                ForEach(CollegeProgressStatus.allCases) { s in
+                                    Text(s.rawValue).tag(s.rawValue)
+                                }
                             }
-                        )) {
-                            ForEach(CommonAppOption.allCases) { opt in
-                                Text(opt.rawValue).tag(opt.rawValue)
-                            }
+                            .frame(width: 190)
                         }
-                        .frame(width: 220)
+                        
+                        HStack(spacing: 12) {
+                            Text("Common App:")
+                                .font(.body)
+                                .foregroundColor(.secondary)
+                            
+                            Picker("", selection: Binding(
+                                get: { college.commonAppStatus ?? "On Common App" },
+                                set: { newStatus in
+                                    Task { await updateCommonAppStatus(newStatus) }
+                                }
+                            )) {
+                                ForEach(CommonAppOption.allCases) { opt in
+                                    Text(opt.rawValue).tag(opt.rawValue)
+                                }
+                            }
+                            .frame(width: 230)
+                        }
                         
                         Spacer()
                     }
                 }
-                .padding()
+                .padding(18)
                 .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(10)
+                .cornerRadius(12)
                 
                 // Requirements Checklist Section
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Text("Requirements & Checklist")
-                            .font(.headline)
+                        HStack(spacing: 8) {
+                            Image(systemName: "checklist")
+                                .font(.title3)
+                                .foregroundColor(.accentColor)
+                            Text("Requirements & Checklist")
+                                .font(.title3)
+                                .fontWeight(.semibold)
+                        }
                         
                         Spacer()
                         
@@ -536,34 +714,35 @@ struct CollegeDetailView: View {
                         if !items.isEmpty {
                             let completed = items.filter { $0.isCompleted }.count
                             Text("\(completed) of \(items.count) completed")
-                                .font(.caption)
+                                .font(.subheadline)
+                                .fontWeight(.medium)
                                 .foregroundColor(.secondary)
                         }
                     }
                     
                     let items = requirementsList
                     if items.isEmpty {
-                        VStack(spacing: 8) {
+                        VStack(spacing: 10) {
                             Text("No requirements defined yet.")
-                                .font(.callout)
+                                .font(.body)
                                 .foregroundColor(.secondary)
                             
-                            Button("Insert Standard Checklist") {
+                            Button("Load Standard College Checklist") {
                                 Task { await insertDefaultRequirements() }
                             }
                             .buttonStyle(.bordered)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 12)
                     } else {
-                        VStack(spacing: 6) {
+                        VStack(spacing: 8) {
                             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                                HStack {
+                                HStack(spacing: 10) {
                                     Button {
                                         Task { await toggleRequirement(at: index) }
                                     } label: {
                                         Image(systemName: item.isCompleted ? "checkmark.square.fill" : "square")
-                                            .font(.title3)
+                                            .font(.title2)
                                             .foregroundColor(item.isCompleted ? .blue : .secondary)
                                     }
                                     .buttonStyle(.plain)
@@ -579,12 +758,16 @@ struct CollegeDetailView: View {
                                         Task { await removeRequirement(at: index) }
                                     } label: {
                                         Image(systemName: "xmark")
-                                            .font(.caption2)
+                                            .font(.caption)
                                             .foregroundColor(.secondary)
                                     }
                                     .buttonStyle(.plain)
+                                    .help("Remove requirement")
                                 }
-                                .padding(.vertical, 3)
+                                .padding(.vertical, 4)
+                                .padding(.horizontal, 8)
+                                .background(Color(NSColor.windowBackgroundColor).opacity(0.4))
+                                .cornerRadius(6)
                             }
                         }
                     }
@@ -593,42 +776,63 @@ struct CollegeDetailView: View {
                         .padding(.vertical, 4)
                     
                     // Quick add requirement item
-                    HStack {
-                        TextField("Add a requirement (e.g. 2 Teacher Recs, Essay)", text: $newRequirementTitle)
+                    HStack(spacing: 10) {
+                        TextField("New requirement", text: $newRequirementTitle, prompt: Text("e.g. 2 Teacher Recommendations, Supplemental Essay"))
                             .textFieldStyle(.roundedBorder)
+                            .font(.body)
                         
-                        Button("Add") {
+                        Button("Add Item") {
                             Task { await addSingleRequirement() }
                         }
+                        .buttonStyle(.bordered)
                         .disabled(newRequirementTitle.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }
-                .padding()
+                .padding(18)
                 .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(10)
+                .cornerRadius(12)
                 
-                // Notes Section
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Notes")
-                        .font(.headline)
+                // Notes Section (Always shows user notes)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "note.text")
+                            .font(.title3)
+                            .foregroundColor(.accentColor)
+                        Text("Notes & Details")
+                            .font(.title3)
+                            .fontWeight(.semibold)
+                    }
                     
                     if let notes = college.notes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text(notes)
                             .font(.body)
+                            .lineSpacing(4)
                             .foregroundColor(.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14)
+                            .background(Color(NSColor.windowBackgroundColor))
+                            .cornerRadius(8)
                     } else {
-                        Text("No notes added. Click Edit to add campus notes, interview dates, portal passwords, or contacts.")
-                            .font(.callout)
-                            .foregroundColor(.secondary)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("No notes added yet.")
+                                .font(.body)
+                                .foregroundColor(.secondary)
+                            Text("Click 'Edit College' above to record campus tour impressions, interview schedules, portal passwords, or admissions contacts.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(NSColor.windowBackgroundColor).opacity(0.5))
+                        .cornerRadius(8)
                     }
                 }
-                .padding()
+                .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(10)
+                .cornerRadius(12)
                 
-                // Delete button
+                // Bottom Delete College button
                 HStack {
                     Spacer()
                     Button(role: .destructive) {
@@ -638,12 +842,36 @@ struct CollegeDetailView: View {
                             .foregroundColor(.red)
                     }
                     .buttonStyle(.bordered)
+                    .controlSize(.regular)
                 }
-                .padding(.top, 10)
+                .padding(.top, 8)
             }
-            .padding()
+            .padding(20)
         }
         .navigationTitle(college.name)
+        .toolbar {
+            // Standard macOS Navigation Back Button
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    dismiss()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .fontWeight(.semibold)
+                        Text("My Colleges")
+                    }
+                }
+                .help("Back to My Colleges")
+            }
+            
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showingEditSheet = true
+                } label: {
+                    Label("Edit", systemImage: "pencil")
+                }
+            }
+        }
         .sheet(isPresented: $showingEditSheet) {
             EditCollegeView(college: college) { updated in
                 try await onUpdate(updated)
@@ -757,14 +985,14 @@ struct CollegeDetailView: View {
         Calendar.current.startOfDay(for: date) < Calendar.current.startOfDay(for: Date())
     }
     
-    private func countdownText(for date: Date) -> String {
+    private func deadlineCountdownText(for date: Date) -> String {
         let calendar = Calendar.current
         let startOfToday = calendar.startOfDay(for: Date())
         let startOfDeadline = calendar.startOfDay(for: date)
         let components = calendar.dateComponents([.day], from: startOfToday, to: startOfDeadline)
         guard let days = components.day else { return "" }
         if days < 0 {
-            return "Overdue by \(abs(days)) days"
+            return "Overdue by \(abs(days)) day\(abs(days) == 1 ? "" : "s")"
         } else if days == 0 {
             return "Due today!"
         } else if days == 1 {
@@ -772,6 +1000,31 @@ struct CollegeDetailView: View {
         } else {
             return "\(days) days remaining"
         }
+    }
+    
+    private func openDateCountdownText(for date: Date) -> String {
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: Date())
+        let startOfOpen = calendar.startOfDay(for: date)
+        let components = calendar.dateComponents([.day], from: startOfToday, to: startOfOpen)
+        guard let days = components.day else { return "" }
+        if days < 0 {
+            return "Opened \(abs(days)) day\(abs(days) == 1 ? "" : "s") ago"
+        } else if days == 0 {
+            return "Opens today"
+        } else if days == 1 {
+            return "Opens tomorrow"
+        } else {
+            return "Opens in \(days) days"
+        }
+    }
+    
+    private func openDateStatusColor(_ date: Date) -> Color {
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: Date())
+        let startOfOpen = calendar.startOfDay(for: date)
+        let days = calendar.dateComponents([.day], from: startOfToday, to: startOfOpen).day ?? 0
+        return days <= 0 ? .green : .secondary
     }
 }
 
@@ -809,7 +1062,9 @@ struct AddCollegeView: View {
                 }
                 
                 Section("College Information") {
-                    TextField("College Name *", text: $name)
+                    TextField("College Name", text: $name, prompt: Text("e.g. Stanford University"))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body)
                 }
                 
                 Section("Application Status") {
@@ -841,8 +1096,18 @@ struct AddCollegeView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         TextEditor(text: $requirementsText)
-                            .frame(minHeight: 80)
+                            .frame(minHeight: 110)
                             .font(.system(.body, design: .monospaced))
+                            .overlay(alignment: .topLeading) {
+                                if requirementsText.isEmpty {
+                                    Text("[ ] Official High School Transcript\n[ ] Personal Essay\n[ ] Letters of Recommendation")
+                                        .foregroundColor(Color(NSColor.placeholderTextColor))
+                                        .font(.system(.body, design: .monospaced))
+                                        .padding(.top, 8)
+                                        .padding(.leading, 5)
+                                        .allowsHitTesting(false)
+                                }
+                            }
                         
                         Button("Load Standard College Checklist") {
                             requirementsText = """
@@ -863,8 +1128,21 @@ struct AddCollegeView: View {
                 }
                 
                 Section("Notes & Information") {
-                    TextField("Notes (campus impressions, portal login, contacts...)", text: $notes, axis: .vertical)
-                        .lineLimit(3...5)
+                    VStack(alignment: .leading, spacing: 6) {
+                        TextEditor(text: $notes)
+                            .frame(minHeight: 90)
+                            .font(.body)
+                            .overlay(alignment: .topLeading) {
+                                if notes.isEmpty {
+                                    Text("Add campus notes, interview dates, portal logins, contacts...")
+                                        .foregroundColor(Color(NSColor.placeholderTextColor))
+                                        .font(.body)
+                                        .padding(.top, 8)
+                                        .padding(.leading, 5)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -886,13 +1164,13 @@ struct AddCollegeView: View {
             .overlay {
                 if isSaving {
                     ProgressView("Saving college...")
-                        .padding()
+                        .padding(16)
                         .background(.ultraThinMaterial)
-                        .cornerRadius(8)
+                        .cornerRadius(10)
                 }
             }
         }
-        .frame(minWidth: 500, minHeight: 520)
+        .frame(minWidth: 520, minHeight: 560)
     }
     
     private func handleSave() async {
@@ -979,7 +1257,9 @@ struct EditCollegeView: View {
                 }
                 
                 Section("College Information") {
-                    TextField("College Name *", text: $name)
+                    TextField("College Name", text: $name, prompt: Text("e.g. Stanford University"))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body)
                 }
                 
                 Section("Application Status") {
@@ -1011,8 +1291,18 @@ struct EditCollegeView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 8) {
                         TextEditor(text: $requirementsText)
-                            .frame(minHeight: 100)
+                            .frame(minHeight: 110)
                             .font(.system(.body, design: .monospaced))
+                            .overlay(alignment: .topLeading) {
+                                if requirementsText.isEmpty {
+                                    Text("[ ] Official High School Transcript\n[ ] Personal Essay\n[ ] Letters of Recommendation")
+                                        .foregroundColor(Color(NSColor.placeholderTextColor))
+                                        .font(.system(.body, design: .monospaced))
+                                        .padding(.top, 8)
+                                        .padding(.leading, 5)
+                                        .allowsHitTesting(false)
+                                }
+                            }
                         
                         Button("Load Standard College Checklist") {
                             if requirementsText.isEmpty {
@@ -1035,8 +1325,21 @@ struct EditCollegeView: View {
                 }
                 
                 Section("Notes & Information") {
-                    TextField("Notes", text: $notes, axis: .vertical)
-                        .lineLimit(3...6)
+                    VStack(alignment: .leading, spacing: 6) {
+                        TextEditor(text: $notes)
+                            .frame(minHeight: 90)
+                            .font(.body)
+                            .overlay(alignment: .topLeading) {
+                                if notes.isEmpty {
+                                    Text("Add campus notes, interview dates, portal logins, contacts...")
+                                        .foregroundColor(Color(NSColor.placeholderTextColor))
+                                        .font(.body)
+                                        .padding(.top, 8)
+                                        .padding(.leading, 5)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -1058,13 +1361,13 @@ struct EditCollegeView: View {
             .overlay {
                 if isSaving {
                     ProgressView("Updating college...")
-                        .padding()
+                        .padding(16)
                         .background(.ultraThinMaterial)
-                        .cornerRadius(8)
+                        .cornerRadius(10)
                 }
             }
         }
-        .frame(minWidth: 500, minHeight: 520)
+        .frame(minWidth: 520, minHeight: 560)
     }
     
     private func handleSave() async {

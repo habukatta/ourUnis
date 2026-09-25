@@ -246,7 +246,7 @@ nonisolated public struct RequirementItem: Identifiable, Hashable, Sendable {
 }
 
 nonisolated struct PrivateCollege: Codable, Identifiable, Hashable, Sendable {
-    var id: UUID?
+    var id: UUID
     var userId: UUID?
     var name: String
     var appOpenDate: Date?
@@ -258,7 +258,7 @@ nonisolated struct PrivateCollege: Codable, Identifiable, Hashable, Sendable {
     var createdAt: Date?
     
     init(
-        id: UUID? = nil,
+        id: UUID = UUID(),
         userId: UUID? = nil,
         name: String,
         appOpenDate: Date? = nil,
@@ -322,7 +322,7 @@ nonisolated struct PrivateCollege: Codable, Identifiable, Hashable, Sendable {
     
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = try container.decodeIfPresent(UUID.self, forKey: .id)
+        self.id = (try container.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
         self.userId = try container.decodeIfPresent(UUID.self, forKey: .userId)
         self.name = try container.decode(String.self, forKey: .name)
         self.commonAppStatus = try container.decodeIfPresent(String.self, forKey: .commonAppStatus)
@@ -363,7 +363,7 @@ nonisolated struct PrivateCollege: Codable, Identifiable, Hashable, Sendable {
     
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encodeIfPresent(id, forKey: .id)
+        try container.encode(id, forKey: .id)
         try container.encodeIfPresent(userId, forKey: .userId)
         try container.encode(name, forKey: .name)
         
