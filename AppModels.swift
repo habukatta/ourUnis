@@ -5,6 +5,7 @@ import Foundation
 
 nonisolated struct Profile: Codable, Identifiable, Hashable, Sendable {
     let id: UUID
+    var username: String?
     var displayName: String?
     var friendCode: String
     var shareMyColleges: Bool
@@ -12,6 +13,7 @@ nonisolated struct Profile: Codable, Identifiable, Hashable, Sendable {
     
     enum CodingKeys: String, CodingKey {
         case id
+        case username
         case displayName = "display_name"
         case friendCode = "friend_code"
         case shareMyColleges = "share_my_colleges"

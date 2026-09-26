@@ -52,6 +52,29 @@ enum DevAccountPasswordResolver {
 }
 #endif
 
+enum UsernameValidator {
+    static func validate(_ raw: String) -> (isValid: Bool, error: String?, trimmed: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return (false, "Username is required.", trimmed)
+        }
+        if trimmed.count < 3 {
+            return (false, "Username must be at least 3 characters long.", trimmed)
+        }
+        if trimmed.count > 20 {
+            return (false, "Username cannot exceed 20 characters.", trimmed)
+        }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+        if trimmed.unicodeScalars.contains(where: { !allowed.contains($0) }) {
+            return (false, "Username can only contain letters, numbers, and underscores.", trimmed)
+        }
+        if trimmed.hasPrefix("_") || trimmed.hasSuffix("_") {
+            return (false, "Username cannot begin or end with an underscore.", trimmed)
+        }
+        return (true, nil, trimmed)
+    }
+}
+
 @Observable
 @MainActor
 final class AuthViewModel {
@@ -59,9 +82,17 @@ final class AuthViewModel {
     
     var isAuthenticated = false
     var currentProfile: Profile?
+    var currentUserEmail: String?
     var isLoading = false
     var errorMessage: String?
     var authEventSubscription: Task<Void, Never>?
+    
+    /// True when the user is logged in but has not yet chosen a username.
+    var needsUsernameSetup: Bool {
+        guard isAuthenticated, let profile = currentProfile else { return false }
+        guard let username = profile.username else { return true }
+        return username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     
     #if DEBUG
     func authenticateDevAccount(password: String) async throws {
@@ -87,6 +118,7 @@ final class AuthViewModel {
                     await self.fetchProfile()
                 } else {
                     self.currentProfile = nil
+                    self.currentUserEmail = nil
                 }
             }
         }
@@ -99,12 +131,15 @@ final class AuthViewModel {
             await fetchProfile()
         } catch {
             isAuthenticated = false
+            currentProfile = nil
+            currentUserEmail = nil
         }
     }
     
     func fetchProfile() async {
         do {
             let user = try await SupabaseManager.client.auth.user()
+            self.currentUserEmail = user.email
             let profile: Profile = try await SupabaseManager.client
                 .from("profiles")
                 .select()
@@ -123,16 +158,96 @@ final class AuthViewModel {
             try await SupabaseManager.client.auth.signOut()
             isAuthenticated = false
             currentProfile = nil
+            currentUserEmail = nil
         } catch {
             print("Error signing out: \(error)")
         }
     }
+    
+    /// Resolves a username to its associated account email via database RPC function.
+    func resolveEmail(forUsername username: String) async throws -> String {
+        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        
+        do {
+            let result: String? = try await SupabaseManager.client
+                .rpc("get_email_for_username", params: ["lookup_username": trimmed])
+                .execute()
+                .value
+            
+            if let result = result, !result.isEmpty {
+                return result
+            } else {
+                throw NSError(domain: "Auth", code: 404, userInfo: [
+                    NSLocalizedDescriptionKey: "No account found with username '\(trimmed)'. Please check your username or sign in with your email address."
+                ])
+            }
+        } catch let err as NSError where err.domain == "Auth" {
+            throw err
+        } catch {
+            let desc = error.localizedDescription
+            if desc.localizedCaseInsensitiveContains("function") || desc.localizedCaseInsensitiveContains("not found") || desc.localizedCaseInsensitiveContains("get_email_for_username") {
+                throw NSError(domain: "Auth", code: 501, userInfo: [
+                    NSLocalizedDescriptionKey: "Username sign-in requires the database migration to be run in Supabase. Please sign in with your account email or apply the SQL migration."
+                ])
+            }
+            throw error
+        }
+    }
+    
+    /// Updates the user's username after verifying uniqueness and valid format.
+    func updateUsername(_ newUsername: String) async throws {
+        guard let profile = currentProfile else {
+            throw NSError(domain: "Auth", code: 401, userInfo: [NSLocalizedDescriptionKey: "You must be signed in to update your username."])
+        }
+        let (isValid, validationError, trimmed) = UsernameValidator.validate(newUsername)
+        guard isValid else {
+            throw NSError(domain: "Auth", code: 400, userInfo: [NSLocalizedDescriptionKey: validationError ?? "Invalid username."])
+        }
+        
+        // 1. Check uniqueness among other profiles
+        let existing: [Profile] = try await SupabaseManager.client
+            .from("profiles")
+            .select()
+            .ilike("username", pattern: trimmed)
+            .neq("id", value: profile.id)
+            .execute()
+            .value
+        
+        guard existing.isEmpty else {
+            throw NSError(domain: "Auth", code: 409, userInfo: [NSLocalizedDescriptionKey: "Username '\(trimmed)' is already taken. Please choose another."])
+        }
+        
+        // 2. Update profile in database
+        struct ProfileUsernameUpdate: Encodable {
+            let username: String
+            let display_name: String
+        }
+        
+        try await SupabaseManager.client
+            .from("profiles")
+            .update(ProfileUsernameUpdate(username: trimmed, display_name: trimmed))
+            .eq("id", value: profile.id)
+            .execute()
+        
+        // 3. Update local state
+        self.currentProfile?.username = trimmed
+        self.currentProfile?.displayName = trimmed
+    }
 }
 
 struct AuthView: View {
+    // Mode
+    @State private var isSignUp = false
+    
+    // Sign In fields
+    @State private var loginIdentifier = "" // Accepts Email or Username
+    
+    // Sign Up fields
+    @State private var username = ""
     @State private var email = ""
     @State private var password = ""
-    @State private var isSignUp = false
+    @State private var confirmPassword = ""
+    
     @State private var isLoading = false
     @State private var errorMessage: String?
     
@@ -144,23 +259,108 @@ struct AuthView: View {
     @State private var isDevSigningIn = false
     #endif
     
+    private var isSubmitDisabled: Bool {
+        if isSignUp {
+            return username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                   email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                   password.isEmpty ||
+                   confirmPassword.isEmpty
+        } else {
+            return loginIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty
+        }
+    }
+    
     var body: some View {
-        VStack(spacing: 20) {
-            Text(isSignUp ? "Create Account" : "Welcome Back")
-                .font(.largeTitle)
-                .fontWeight(.bold)
+        VStack(spacing: 18) {
+            VStack(spacing: 6) {
+                Text(isSignUp ? "Create Account" : "Welcome Back")
+                    .font(.largeTitle)
+                    .fontWeight(.bold)
+                
+                Text(isSignUp ? "Choose a unique username and password to get started." : "Sign in with your email or username.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.bottom, 4)
             
-            TextField("Email", text: $email)
-                .textFieldStyle(.roundedBorder)
-                .autocorrectionDisabled()
-            
-            SecureField("Password", text: $password)
-                .textFieldStyle(.roundedBorder)
+            if isSignUp {
+                // Sign Up Form
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Username")
+                            .font(.caption)
+                            .fontWeight(.medium)
+                            .foregroundColor(.secondary)
+                        TextField("e.g. alex_smith", text: $username)
+                            .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()
+                    }
+                    
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Email Address")
+                            .font(.caption)
+                            .fontWeight(.medium)
+                            .foregroundColor(.secondary)
+                        TextField("name@example.com", text: $email)
+                            .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()
+                    }
+                    
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Password")
+                            .font(.caption)
+                            .fontWeight(.medium)
+                            .foregroundColor(.secondary)
+                        SecureField("At least 6 characters", text: $password)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Confirm Password")
+                            .font(.caption)
+                            .fontWeight(.medium)
+                            .foregroundColor(.secondary)
+                        SecureField("Re-enter your password", text: $confirmPassword)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+            } else {
+                // Sign In Form
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Email or Username")
+                            .font(.caption)
+                            .fontWeight(.medium)
+                            .foregroundColor(.secondary)
+                        TextField("Email address or username", text: $loginIdentifier)
+                            .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()
+                    }
+                    
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Password")
+                            .font(.caption)
+                            .fontWeight(.medium)
+                            .foregroundColor(.secondary)
+                        SecureField("Password", text: $password)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+            }
             
             if let errorMessage {
-                Text(errorMessage)
-                    .foregroundColor(.red)
-                    .font(.caption)
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .foregroundColor(.red)
+                        .padding(.top, 1)
+                    Text(errorMessage)
+                        .foregroundColor(.red)
+                        .font(.caption)
+                        .multilineTextAlignment(.leading)
+                }
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             
             Button(action: {
@@ -173,15 +373,19 @@ struct AuthView: View {
                         .controlSize(.small)
                 } else {
                     Text(isSignUp ? "Sign Up" : "Sign In")
+                        .fontWeight(.semibold)
                         .frame(maxWidth: .infinity)
                 }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(isLoading || email.isEmpty || password.isEmpty)
+            .controlSize(.large)
+            .disabled(isLoading || isSubmitDisabled)
             
             Button(isSignUp ? "Already have an account? Sign In" : "Need an account? Sign Up") {
-                isSignUp.toggle()
-                errorMessage = nil
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isSignUp.toggle()
+                    errorMessage = nil
+                }
             }
             .buttonStyle(.plain)
             .foregroundColor(.blue)
@@ -214,22 +418,99 @@ struct AuthView: View {
             }
             #endif
         }
-        .padding()
-        .frame(width: 350)
+        .padding(24)
+        .frame(width: 380)
     }
     
     private func authenticate() async {
         isLoading = true
         errorMessage = nil
+        
         do {
             if isSignUp {
-                try await SupabaseManager.client.auth.signUp(email: email, password: password)
+                // 1. Validate Username
+                let (isUserValid, userError, trimmedUser) = UsernameValidator.validate(username)
+                guard isUserValid else {
+                    errorMessage = userError
+                    isLoading = false
+                    return
+                }
+                
+                // 2. Validate Email
+                let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedEmail.isEmpty, trimmedEmail.contains("@"), trimmedEmail.contains(".") else {
+                    errorMessage = "Please enter a valid email address."
+                    isLoading = false
+                    return
+                }
+                
+                // 3. Validate Password & Confirmation
+                guard password.count >= 6 else {
+                    errorMessage = "Password must be at least 6 characters long."
+                    isLoading = false
+                    return
+                }
+                guard password == confirmPassword else {
+                    errorMessage = "Passwords do not match."
+                    isLoading = false
+                    return
+                }
+                
+                // 4. Check username availability via RPC (if function exists)
+                if let isAvailable: Bool = try? await SupabaseManager.client
+                    .rpc("check_username_available", params: ["check_username": trimmedUser])
+                    .execute()
+                    .value, !isAvailable {
+                    errorMessage = "Username '\(trimmedUser)' is already taken. Please choose another."
+                    isLoading = false
+                    return
+                }
+                
+                // 5. Perform Supabase Sign Up with username in user metadata
+                let response = try await SupabaseManager.client.auth.signUp(
+                    email: trimmedEmail,
+                    password: password,
+                    data: ["username": .string(trimmedUser)]
+                )
+                
+                // 6. Ensure profile row is also updated with username
+                if let userId = response.user?.id {
+                    struct ProfileInitial: Encodable {
+                        let username: String
+                        let display_name: String
+                    }
+                    try? await SupabaseManager.client
+                        .from("profiles")
+                        .update(ProfileInitial(username: trimmedUser, display_name: trimmedUser))
+                        .eq("id", value: userId)
+                        .execute()
+                }
             } else {
-                try await SupabaseManager.client.auth.signIn(email: email, password: password)
+                let trimmedIdentifier = loginIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedIdentifier.isEmpty else {
+                    errorMessage = "Please enter your email or username."
+                    isLoading = false
+                    return
+                }
+                
+                if trimmedIdentifier.contains("@") {
+                    // Sign in with email
+                    try await SupabaseManager.client.auth.signIn(email: trimmedIdentifier, password: password)
+                } else {
+                    // Sign in with username -> resolve to email
+                    let resolvedEmail = try await AuthViewModel.shared.resolveEmail(forUsername: trimmedIdentifier)
+                    try await SupabaseManager.client.auth.signIn(email: resolvedEmail, password: password)
+                }
             }
         } catch {
-            errorMessage = error.localizedDescription
+            let msg = error.localizedDescription
+            if msg.localizedCaseInsensitiveContains("unique") || msg.localizedCaseInsensitiveContains("23505") {
+                errorMessage = "This username is already taken. Please choose another."
+            } else {
+                errorMessage = msg
+            }
         }
+        
         isLoading = false
     }
     

@@ -19,6 +19,8 @@ struct ContentView: View {
 }
 
 struct MainNavigationView: View {
+    var authVM = AuthViewModel.shared
+    
     var body: some View {
         NavigationSplitView {
             List {
@@ -39,7 +41,20 @@ struct MainNavigationView: View {
                 
                 Section("Settings") {
                     NavigationLink(destination: ProfileView()) {
-                        Label("Profile", systemImage: "person.crop.circle")
+                        HStack {
+                            Label("Profile", systemImage: "person.crop.circle")
+                            if authVM.needsUsernameSetup {
+                                Spacer()
+                                Text("Setup")
+                                    .font(.caption2)
+                                    .fontWeight(.bold)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.orange.opacity(0.2))
+                                    .foregroundColor(.orange)
+                                    .clipShape(Capsule())
+                            }
+                        }
                     }
                 }
             }
@@ -51,31 +66,498 @@ struct MainNavigationView: View {
     }
 }
 
+// MARK: - Redesigned Profile View
+
 struct ProfileView: View {
     var authVM = AuthViewModel.shared
     
+    @State private var showingEditUsername = false
+    @State private var showingSignOutConfirm = false
+    @State private var copiedUsername = false
+    @State private var copiedFriendCode = false
+    @State private var isUpdatingShareToggle = false
+    
+    var profile: Profile? {
+        authVM.currentProfile
+    }
+    
+    var currentUsername: String? {
+        profile?.username?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? profile?.username : nil
+    }
+    
     var body: some View {
-        Form {
-            if let profile = authVM.currentProfile {
-                Section("My Info") {
-                    LabeledContent("Friend Code", value: profile.friendCode)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Header Banner
+                HStack(spacing: 16) {
+                    Image(systemName: "person.crop.circle.fill")
+                        .font(.system(size: 52))
+                        .foregroundColor(.accentColor)
                     
-                    // Toggle for sharing colleges
-                    // Needs an update function in a real app, keeping simple for V1 read-only view
-                    Text("Sharing My Colleges: \(profile.shareMyColleges ? "Yes" : "No")")
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let uname = currentUsername {
+                            Text("@\(uname)")
+                                .font(.title)
+                                .fontWeight(.bold)
+                        } else {
+                            Text("Account Profile")
+                                .font(.title)
+                                .fontWeight(.bold)
+                        }
+                        
+                        Text(authVM.currentUserEmail ?? "Signed In")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                    }
+                    
+                    Spacer()
+                    
+                    if authVM.needsUsernameSetup {
+                        Text("Username Needed")
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.orange.opacity(0.18))
+                            .foregroundColor(.orange)
+                            .clipShape(Capsule())
+                    } else {
+                        Text("Active Account")
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.green.opacity(0.15))
+                            .foregroundColor(.green)
+                            .clipShape(Capsule())
+                    }
+                }
+                .padding(20)
+                .background(Color(NSColor.controlBackgroundColor))
+                .cornerRadius(12)
+                
+                // Alert Banner: Incomplete profile (missing username)
+                if authVM.needsUsernameSetup {
+                    HStack(alignment: .top, spacing: 14) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.title2)
+                            .foregroundColor(.orange)
+                        
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Choose Your Username")
+                                .font(.headline)
+                                .foregroundColor(.primary)
+                            
+                            Text("Your account does not have a username yet. Set a unique username to represent yourself to friends and collaborate on shared colleges.")
+                                .font(.body)
+                                .foregroundColor(.secondary)
+                            
+                            Button("Set Up Username") {
+                                showingEditUsername = true
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.regular)
+                            .padding(.top, 4)
+                        }
+                    }
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.12))
+                    .cornerRadius(10)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(Color.orange.opacity(0.3), lineWidth: 1)
+                    )
+                }
+                
+                // Section 1: Account Identity (Username & Email)
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "person.text.rectangle")
+                            .font(.title3)
+                            .foregroundColor(.accentColor)
+                        Text("Account Identity")
+                            .font(.title3)
+                            .fontWeight(.semibold)
+                    }
+                    
+                    Divider()
+                    
+                    // Username row
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Username")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                            
+                            if let uname = currentUsername {
+                                Text("@\(uname)")
+                                    .font(.title3)
+                                    .fontWeight(.bold)
+                                    .foregroundColor(.primary)
+                            } else {
+                                HStack(spacing: 6) {
+                                    Text("Not set")
+                                        .font(.body)
+                                        .italic()
+                                        .foregroundColor(.secondary)
+                                    Text("Required")
+                                        .font(.caption2)
+                                        .fontWeight(.bold)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.orange.opacity(0.2))
+                                        .foregroundColor(.orange)
+                                        .clipShape(Capsule())
+                                }
+                            }
+                        }
+                        
+                        Spacer()
+                        
+                        HStack(spacing: 10) {
+                            if let uname = currentUsername {
+                                Button {
+                                    copyText(uname, isFriendCode: false)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: copiedUsername ? "checkmark" : "doc.on.doc")
+                                        Text(copiedUsername ? "Copied!" : "Copy")
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .foregroundColor(copiedUsername ? .green : .primary)
+                            }
+                            
+                            Button(currentUsername == nil ? "Set Username" : "Edit Username") {
+                                showingEditUsername = true
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    
+                    Divider()
+                    
+                    // Email row (Read-only for safety)
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Email Address")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                            
+                            Text(authVM.currentUserEmail ?? "Not available")
+                                .font(.body)
+                                .fontWeight(.medium)
+                                .foregroundColor(.primary)
+                            
+                            Text("Managed securely via Supabase Auth.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        
+                        Spacer()
+                    }
+                }
+                .padding(20)
+                .background(Color(NSColor.controlBackgroundColor))
+                .cornerRadius(12)
+                
+                // Section 2: Friend Code & Connections
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "person.2.circle")
+                            .font(.title3)
+                            .foregroundColor(.accentColor)
+                        Text("Friend Code")
+                            .font(.title3)
+                            .fontWeight(.semibold)
+                    }
+                    
+                    Divider()
+                    
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Your Unique Code")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                            
+                            if let code = profile?.friendCode, !code.isEmpty {
+                                Text(code)
+                                    .font(.system(.title2, design: .monospaced))
+                                    .fontWeight(.bold)
+                                    .foregroundColor(.primary)
+                                    .textSelection(.enabled)
+                            } else {
+                                Text("Loading...")
+                                    .font(.body)
+                                    .foregroundColor(.secondary)
+                            }
+                            
+                            Text("Share this code with friends so they can connect with you and share colleges.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        
+                        Spacer()
+                        
+                        if let code = profile?.friendCode, !code.isEmpty {
+                            Button {
+                                copyText(code, isFriendCode: true)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: copiedFriendCode ? "checkmark" : "doc.on.doc")
+                                    Text(copiedFriendCode ? "Copied!" : "Copy Friend Code")
+                                }
+                                .padding(.horizontal, 4)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.regular)
+                            .foregroundColor(copiedFriendCode ? .white : .white)
+                            .tint(copiedFriendCode ? .green : .accentColor)
+                        }
+                    }
+                }
+                .padding(20)
+                .background(Color(NSColor.controlBackgroundColor))
+                .cornerRadius(12)
+                
+                // Section 3: Privacy & Sharing Settings
+                if let prof = profile {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "hand.raised")
+                                .font(.title3)
+                                .foregroundColor(.accentColor)
+                            Text("Sharing Preferences")
+                                .font(.title3)
+                                .fontWeight(.semibold)
+                        }
+                        
+                        Divider()
+                        
+                        Toggle("Allow Connected Friends to View My Private Colleges", isOn: Binding(
+                            get: { prof.shareMyColleges },
+                            set: { newValue in
+                                Task { await updateShareColleges(newValue) }
+                            }
+                        ))
+                        .font(.body)
+                        .disabled(isUpdatingShareToggle)
+                        
+                        Text("When enabled, friends you have connected with can view your private college list.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(20)
+                    .background(Color(NSColor.controlBackgroundColor))
+                    .cornerRadius(12)
+                }
+                
+                // Section 4: Account Actions & Sign Out
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "gearshape")
+                            .font(.title3)
+                            .foregroundColor(.secondary)
+                        Text("Account Actions")
+                            .font(.title3)
+                            .fontWeight(.semibold)
+                    }
+                    
+                    Divider()
+                    
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Sign Out of Luh App")
+                                .font(.body)
+                                .fontWeight(.medium)
+                            Text("You can sign back in anytime with your username or email.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        
+                        Spacer()
+                        
+                        Button(role: .destructive) {
+                            showingSignOutConfirm = true
+                        } label: {
+                            Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .padding(20)
+                .background(Color(NSColor.controlBackgroundColor))
+                .cornerRadius(12)
+            }
+            .padding(24)
+            .frame(maxWidth: 820)
+        }
+        .navigationTitle("Profile Settings")
+        .sheet(isPresented: $showingEditUsername) {
+            EditUsernameSheet(currentUsername: currentUsername ?? "")
+        }
+        .confirmationDialog(
+            "Sign out of Luh App?",
+            isPresented: $showingSignOutConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Sign Out", role: .destructive) {
+                Task {
+                    await authVM.signOut()
                 }
             }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Are you sure you want to sign out? You will need to enter your username/email and password to sign back in.")
+        }
+    }
+    
+    private func copyText(_ text: String, isFriendCode: Bool) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        
+        if isFriendCode {
+            copiedFriendCode = true
+            Task {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                copiedFriendCode = false
+            }
+        } else {
+            copiedUsername = true
+            Task {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                copiedUsername = false
+            }
+        }
+    }
+    
+    private func updateShareColleges(_ newValue: Bool) async {
+        guard let p = profile else { return }
+        isUpdatingShareToggle = true
+        do {
+            struct ShareUpdate: Encodable {
+                let share_my_colleges: Bool
+            }
+            try await SupabaseManager.client
+                .from("profiles")
+                .update(ShareUpdate(share_my_colleges: newValue))
+                .eq("id", value: p.id)
+                .execute()
             
-            Section {
-                Button("Sign Out", role: .destructive) {
-                    Task {
-                        await authVM.signOut()
+            authVM.currentProfile?.shareMyColleges = newValue
+        } catch {
+            print("Error updating share colleges toggle: \(error)")
+        }
+        isUpdatingShareToggle = false
+    }
+}
+
+// MARK: - Edit Username Sheet
+
+struct EditUsernameSheet: View {
+    let currentUsername: String
+    
+    @State private var usernameInput: String
+    @State private var isSaving = false
+    @State private var errorMessage: String? = nil
+    @Environment(\.dismiss) private var dismiss
+    
+    init(currentUsername: String) {
+        self.currentUsername = currentUsername
+        _usernameInput = State(initialValue: currentUsername)
+    }
+    
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let errorMessage {
+                    Section {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundColor(.red)
+                            Text(errorMessage)
+                                .font(.callout)
+                                .foregroundColor(.red)
+                        }
                     }
+                }
+                
+                Section {
+                    TextField("Username", text: $usernameInput, prompt: Text("e.g. alex_smith"))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text(currentUsername.isEmpty ? "Choose Username" : "Change Username")
+                } footer: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("• 3 to 20 characters long")
+                        Text("• Letters, numbers, and underscores only")
+                        Text("• Cannot start or end with an underscore")
+                        Text("• Must be unique across all Luh App accounts")
+                    }
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .padding(.top, 4)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(currentUsername.isEmpty ? "Set Username" : "Edit Username")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                    .disabled(isSaving)
+                }
+                
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        Task { await handleSave() }
+                    }
+                    .disabled(isSaving || usernameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .overlay {
+                if isSaving {
+                    ProgressView("Checking and saving username...")
+                        .padding(16)
+                        .background(.ultraThinMaterial)
+                        .cornerRadius(10)
                 }
             }
         }
-        .padding()
-        .navigationTitle("Profile")
+        .frame(minWidth: 440, minHeight: 320)
+    }
+    
+    private func handleSave() async {
+        let (isValid, validationError, trimmed) = UsernameValidator.validate(usernameInput)
+        guard isValid else {
+            errorMessage = validationError
+            return
+        }
+        
+        if trimmed == currentUsername {
+            dismiss()
+            return
+        }
+        
+        isSaving = true
+        errorMessage = nil
+        
+        do {
+            try await AuthViewModel.shared.updateUsername(trimmed)
+            dismiss()
+        } catch {
+            let msg = error.localizedDescription
+            if msg.localizedCaseInsensitiveContains("unique") || msg.localizedCaseInsensitiveContains("23505") {
+                errorMessage = "Username '\(trimmed)' is already taken. Please choose another."
+            } else {
+                errorMessage = msg
+            }
+            isSaving = false
+        }
     }
 }
 

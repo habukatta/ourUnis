@@ -213,10 +213,13 @@ struct ConnectionsView: View {
     }
     
     private func friendDisplayName(for conn: Connection) -> String {
-        if let profile = friendProfile(for: conn), let name = profile.displayName, !name.isEmpty {
-            return name
-        }
         if let profile = friendProfile(for: conn) {
+            if let username = profile.username, !username.isEmpty {
+                return username
+            }
+            if let name = profile.displayName, !name.isEmpty, !name.contains("@") {
+                return name
+            }
             return "Friend (\(profile.friendCode))"
         }
         return "Connection \(conn.id?.uuidString.prefix(8) ?? "")"
@@ -341,7 +344,10 @@ struct SharedCollegesView: View {
     }
     
     var friendDisplayName: String {
-        if let name = friendProfile?.displayName, !name.isEmpty {
+        if let username = friendProfile?.username, !username.isEmpty {
+            return username
+        }
+        if let name = friendProfile?.displayName, !name.isEmpty, !name.contains("@") {
             return name
         }
         if let code = friendProfile?.friendCode, !code.isEmpty {

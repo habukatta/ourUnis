@@ -4,12 +4,18 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 -- Profiles
 CREATE TABLE profiles (
   id UUID REFERENCES auth.users(id) PRIMARY KEY,
+  username TEXT,
   display_name TEXT,
   friend_code TEXT UNIQUE NOT NULL DEFAULT substring(md5(random()::text) from 1 for 8),
   share_my_colleges BOOLEAN DEFAULT false,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
+
+-- Case-insensitive unique index for usernames (allowing NULL for existing accounts)
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_username_lower 
+  ON profiles (lower(username)) 
+  WHERE username IS NOT NULL;
 
 CREATE POLICY "Public profiles are viewable by authenticated users" ON profiles
   FOR SELECT USING (auth.role() = 'authenticated');
@@ -18,12 +24,62 @@ CREATE POLICY "Users can update own profile" ON profiles
 CREATE POLICY "Users can insert own profile" ON profiles
   FOR INSERT WITH CHECK (auth.uid() = id);
 
--- Trigger to create profile on signup
+-- Secure RPC function to check username availability during sign-up
+CREATE OR REPLACE FUNCTION public.check_username_available(check_username TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  RETURN NOT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE lower(username) = lower(trim(check_username))
+  );
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.check_username_available(TEXT) TO anon, authenticated;
+
+-- Secure RPC function to resolve username to account email for sign-in
+CREATE OR REPLACE FUNCTION public.get_email_for_username(lookup_username TEXT)
+RETURNS TEXT
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+  matched_email TEXT;
+BEGIN
+  SELECT u.email INTO matched_email
+  FROM auth.users u
+  JOIN public.profiles p ON p.id = u.id
+  WHERE lower(p.username) = lower(trim(lookup_username))
+  LIMIT 1;
+  
+  RETURN matched_email;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_email_for_username(TEXT) TO anon, authenticated;
+
+-- Trigger to create profile on signup (extracts username from raw_user_meta_data if present)
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS trigger AS $$
+DECLARE
+  extracted_username TEXT;
 BEGIN
-  INSERT INTO public.profiles (id, display_name)
-  VALUES (new.id, new.email);
+  extracted_username := trim(new.raw_user_meta_data->>'username');
+  IF extracted_username = '' THEN
+    extracted_username := NULL;
+  END IF;
+
+  INSERT INTO public.profiles (id, username, display_name)
+  VALUES (
+    new.id,
+    extracted_username,
+    COALESCE(extracted_username, new.email)
+  );
   RETURN new;
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
