@@ -474,17 +474,16 @@ struct AuthView: View {
                 )
                 
                 // 6. Ensure profile row is also updated with username
-                if let userId = response.user?.id {
-                    struct ProfileInitial: Encodable {
-                        let username: String
-                        let display_name: String
-                    }
-                    try? await SupabaseManager.client
-                        .from("profiles")
-                        .update(ProfileInitial(username: trimmedUser, display_name: trimmedUser))
-                        .eq("id", value: userId)
-                        .execute()
+                let userId = response.user.id
+                struct ProfileInitial: Encodable {
+                    let username: String
+                    let display_name: String
                 }
+                try? await SupabaseManager.client
+                    .from("profiles")
+                    .update(ProfileInitial(username: trimmedUser, display_name: trimmedUser))
+                    .eq("id", value: userId)
+                    .execute()
             } else {
                 let trimmedIdentifier = loginIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmedIdentifier.isEmpty else {
