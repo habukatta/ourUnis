@@ -187,6 +187,7 @@ CREATE TABLE shared_college_progress (
   shared_college_id UUID REFERENCES shared_colleges(id) ON DELETE CASCADE NOT NULL,
   user_id UUID REFERENCES profiles(id) NOT NULL,
   app_status TEXT,
+  interest_level INTEGER CHECK (interest_level IS NULL OR interest_level IN (0, 1, 2)),
   PRIMARY KEY (shared_college_id, user_id)
 );
 ALTER TABLE shared_college_progress ENABLE ROW LEVEL SECURITY;

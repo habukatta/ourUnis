@@ -385,7 +385,7 @@ struct SharedCollegesView: View {
                     Text("No Shared Colleges Yet")
                         .font(.title2)
                         .fontWeight(.semibold)
-                    Text("Colleges added here belong to your shared connection with \(friendDisplayName). Both of you see the exact same colleges, dates, and votes, while managing your own personal application progress.")
+                    Text("Colleges added here belong to your shared connection with \(friendDisplayName). Both of you see the exact same colleges and dates, while managing your own personal interest level and application progress.")
                         .font(.body)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
@@ -410,11 +410,8 @@ struct SharedCollegesView: View {
                             friendDisplayName: friendDisplayName,
                             myProgress: getProgress(for: college, userId: myId),
                             friendProgress: getProgress(for: college, userId: friendId),
-                            upvotesCount: getVotes(for: college, value: 1),
-                            downvotesCount: getVotes(for: college, value: -1),
-                            myVote: getMyVote(for: college),
-                            onToggleVote: { col, val in
-                                Task { await toggleVote(for: col, value: val) }
+                            onSelectMyInterest: { col, level in
+                                Task { await setMyInterest(for: col, interestLevel: level) }
                             },
                             onEditMyProgress: { col in
                                 editingCollegeForProgress = col
@@ -484,7 +481,7 @@ struct SharedCollegesView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This will remove this college and all votes from the shared connection list for both you and \(friendDisplayName).")
+            Text("This will remove this college from the shared connection list for both you and \(friendDisplayName).")
         }
     }
     
@@ -492,19 +489,9 @@ struct SharedCollegesView: View {
     
     private func getProgress(for college: SharedCollege, userId: UUID?) -> SharedCollegeProgress {
         guard let cid = college.id, let uid = userId else {
-            return SharedCollegeProgress(sharedCollegeId: college.id ?? UUID(), userId: userId ?? UUID(), appStatus: "Not Started")
+            return SharedCollegeProgress(sharedCollegeId: college.id ?? UUID(), userId: userId ?? UUID(), appStatus: "Not Started", interestLevel: nil)
         }
-        return progressList.first(where: { $0.sharedCollegeId == cid && $0.userId == uid }) ?? SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: "Not Started")
-    }
-    
-    private func getVotes(for college: SharedCollege, value: Int) -> Int {
-        guard let cid = college.id else { return 0 }
-        return votesList.filter { $0.sharedCollegeId == cid && $0.voteValue == value }.count
-    }
-    
-    private func getMyVote(for college: SharedCollege) -> Int {
-        guard let cid = college.id, let uid = myId else { return 0 }
-        return votesList.first(where: { $0.sharedCollegeId == cid && $0.userId == uid })?.voteValue ?? 0
+        return progressList.first(where: { $0.sharedCollegeId == cid && $0.userId == uid }) ?? SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: "Not Started", interestLevel: nil)
     }
     
     // MARK: - API Calls
@@ -565,7 +552,7 @@ struct SharedCollegesView: View {
                 .execute()
                 .value
             
-            // 3. Fetch all votes
+            // 3. Keep votes fetched for backwards compatibility/group support
             let fetchedVotes: [Vote] = try await SupabaseManager.client
                 .from("votes")
                 .select()
@@ -604,7 +591,7 @@ struct SharedCollegesView: View {
         // Save initial progress if provided
         if let scId = inserted.id {
             let payload = SharedCollegeProgress.formatPayload(status: initialStatus, notes: initialNotes)
-            let initialProg = SharedCollegeProgress(sharedCollegeId: scId, userId: uid, appStatus: payload)
+            let initialProg = SharedCollegeProgress(sharedCollegeId: scId, userId: uid, appStatus: payload, interestLevel: nil)
             
             try? await SupabaseManager.client
                 .from("shared_college_progress")
@@ -627,8 +614,9 @@ struct SharedCollegesView: View {
     private func saveMyProgress(for college: SharedCollege, status: String, notes: String?) async throws {
         guard let cid = college.id, let uid = myId else { return }
         
+        let existingProg = progressList.first(where: { $0.sharedCollegeId == cid && $0.userId == uid })
         let payload = SharedCollegeProgress.formatPayload(status: status, notes: notes)
-        let prog = SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: payload)
+        let prog = SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: payload, interestLevel: existingProg?.interestLevel)
         
         try await SupabaseManager.client
             .from("shared_college_progress")
@@ -641,40 +629,31 @@ struct SharedCollegesView: View {
         }
     }
     
-    private func toggleVote(for college: SharedCollege, value: Int) async {
+    private func setMyInterest(for college: SharedCollege, interestLevel: Int) async {
         guard let cid = college.id, let uid = myId else { return }
-        let currentVote = getMyVote(for: college)
+        
+        let existingProg = progressList.first(where: { $0.sharedCollegeId == cid && $0.userId == uid })
+        
+        // Toggle behavior: tapping the already selected interest deselects it (sets to nil)
+        let newInterestLevel: Int? = (existingProg?.interestLevel == interestLevel) ? nil : interestLevel
+        
+        var updatedProg = existingProg ?? SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: nil, interestLevel: nil)
+        updatedProg.interestLevel = newInterestLevel
         
         do {
-            if currentVote == value {
-                // Remove vote
-                try await SupabaseManager.client
-                    .from("votes")
-                    .delete()
-                    .eq("shared_college_id", value: cid)
-                    .eq("user_id", value: uid)
-                    .execute()
-                
-                await MainActor.run {
-                    self.votesList.removeAll(where: { $0.sharedCollegeId == cid && $0.userId == uid })
-                }
-            } else {
-                // Upsert new vote
-                let newVote = Vote(sharedCollegeId: cid, userId: uid, voteValue: value)
-                try await SupabaseManager.client
-                    .from("votes")
-                    .upsert(newVote)
-                    .execute()
-                
-                await MainActor.run {
-                    self.votesList.removeAll(where: { $0.sharedCollegeId == cid && $0.userId == uid })
-                    self.votesList.append(newVote)
-                }
+            try await SupabaseManager.client
+                .from("shared_college_progress")
+                .upsert(updatedProg)
+                .execute()
+            
+            await MainActor.run {
+                self.progressList.removeAll(where: { $0.sharedCollegeId == cid && $0.userId == uid })
+                self.progressList.append(updatedProg)
             }
         } catch {
-            print("Error toggling vote: \(error)")
+            print("Error updating interest level: \(error)")
             await MainActor.run {
-                self.errorMessage = "Failed to update vote: \(error.localizedDescription)"
+                self.errorMessage = "Failed to update interest: \(error.localizedDescription)"
             }
         }
     }
@@ -704,6 +683,105 @@ struct SharedCollegesView: View {
     }
 }
 
+// MARK: - Interest Selector View (0 = Not interested, 1 = Maybe, 2 = Interested)
+
+struct PersonalInterestSelectorView: View {
+    let interestLevel: Int?
+    let isInteractive: Bool
+    var onSelect: ((Int) -> Void)? = nil
+    
+    var body: some View {
+        HStack(spacing: 4) {
+            interestOptionButton(
+                level: 0,
+                iconName: "face.dashed",
+                fallbackIconName: "hand.thumbsdown.fill",
+                title: "Not interested",
+                activeColor: .red
+            )
+            
+            interestOptionButton(
+                level: 1,
+                iconName: "minus.circle.fill",
+                fallbackIconName: "questionmark.circle.fill",
+                title: "Maybe",
+                activeColor: .yellow
+            )
+            
+            interestOptionButton(
+                level: 2,
+                iconName: "face.smiling.inverse",
+                fallbackIconName: "hand.thumbsup.fill",
+                title: "Interested",
+                activeColor: .green
+            )
+        }
+    }
+    
+    @ViewBuilder
+    private func interestOptionButton(
+        level: Int,
+        iconName: String,
+        fallbackIconName: String,
+        title: String,
+        activeColor: Color
+    ) -> some View {
+        let isSelected = (interestLevel == level)
+        
+        Button {
+            if isInteractive {
+                onSelect?(level)
+            }
+        } label: {
+            HStack(spacing: 4) {
+                FaceIconView(level: level, isSelected: isSelected)
+                    .font(.system(size: 13, weight: isSelected ? .bold : .medium))
+                
+                Text(title)
+                    .font(.system(size: 10, weight: isSelected ? .bold : .regular))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isSelected ? activeColor.opacity(0.18) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(isSelected ? activeColor.opacity(0.75) : Color.secondary.opacity(0.18), lineWidth: isSelected ? 1.5 : 1)
+            )
+            .foregroundColor(isSelected ? activeColor : (isInteractive ? .secondary : .secondary.opacity(0.6)))
+        }
+        .buttonStyle(.plain)
+        .disabled(!isInteractive)
+        .help(isInteractive ? (isSelected ? "Selected: \(title) (click to deselect)" : "Set interest to \(title)") : "\(title)")
+    }
+}
+
+// MARK: - Native Face Icon View
+
+struct FaceIconView: View {
+    let level: Int
+    let isSelected: Bool
+    
+    var body: some View {
+        switch level {
+        case 0:
+            // Red frowning face / Not interested
+            Image(systemName: "face.dashed")
+        case 1:
+            // Yellow neutral face / Maybe
+            Image(systemName: "minus.circle.fill")
+        case 2:
+            // Green smiling face / Interested
+            Image(systemName: "face.smiling.inverse")
+        default:
+            Image(systemName: "circle")
+        }
+    }
+}
+
 // MARK: - Shared College Card View (Wide Horizontal Card)
 
 struct SharedCollegeCardView: View {
@@ -711,11 +789,8 @@ struct SharedCollegeCardView: View {
     let friendDisplayName: String
     let myProgress: SharedCollegeProgress
     let friendProgress: SharedCollegeProgress
-    let upvotesCount: Int
-    let downvotesCount: Int
-    let myVote: Int
     
-    var onToggleVote: (SharedCollege, Int) -> Void
+    var onSelectMyInterest: (SharedCollege, Int) -> Void
     var onEditMyProgress: (SharedCollege) -> Void
     var onDelete: (SharedCollege) -> Void
     
@@ -798,10 +873,10 @@ struct SharedCollegeCardView: View {
             Divider()
                 .opacity(0.3)
             
-            // BOTTOM ROW: Personal Progress (You & Friend) + Votes
+            // BOTTOM ROW: Personal Progress & Personal Interest (You & Friend)
             HStack(alignment: .top, spacing: 20) {
-                // YOU Section
-                VStack(alignment: .leading, spacing: 4) {
+                // YOU Section (Status, Notes, Interactive Interest Selector)
+                VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Text("You:")
                             .font(.subheadline)
@@ -838,15 +913,32 @@ struct SharedCollegeCardView: View {
                             .font(.caption)
                             .foregroundColor(.secondary.opacity(0.6))
                     }
+                    
+                    // You: Personal Interest Selector (Interactive)
+                    HStack(spacing: 6) {
+                        Text("Interest:")
+                            .font(.caption)
+                            .fontWeight(.medium)
+                            .foregroundColor(.secondary)
+                        
+                        PersonalInterestSelectorView(
+                            interestLevel: myProgress.interestLevel,
+                            isInteractive: true,
+                            onSelect: { level in
+                                onSelectMyInterest(college, level)
+                            }
+                        )
+                    }
+                    .padding(.top, 2)
                 }
-                .frame(minWidth: 260, maxWidth: 380, alignment: .leading)
+                .frame(minWidth: 290, maxWidth: 440, alignment: .leading)
                 
                 Divider()
-                    .frame(height: 38)
+                    .frame(height: 58)
                     .opacity(0.3)
                 
-                // FRIEND Section
-                VStack(alignment: .leading, spacing: 4) {
+                // FRIEND Section (Status, Notes, Read-only Interest Display)
+                VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Text("\(friendDisplayName):")
                             .font(.subheadline)
@@ -866,51 +958,33 @@ struct SharedCollegeCardView: View {
                             .font(.caption)
                             .foregroundColor(.secondary.opacity(0.6))
                     }
+                    
+                    // Friend: Personal Interest Display (Read-Only)
+                    HStack(spacing: 6) {
+                        Text("Interest:")
+                            .font(.caption)
+                            .fontWeight(.medium)
+                            .foregroundColor(.secondary)
+                        
+                        if let friendInterest = friendProgress.interestLevel {
+                            PersonalInterestSelectorView(
+                                interestLevel: friendInterest,
+                                isInteractive: false,
+                                onSelect: nil
+                            )
+                        } else {
+                            Text("No interest selected yet")
+                                .font(.caption)
+                                .italic()
+                                .foregroundColor(.secondary.opacity(0.7))
+                                .padding(.vertical, 2)
+                        }
+                    }
+                    .padding(.top, 2)
                 }
-                .frame(minWidth: 260, maxWidth: 380, alignment: .leading)
+                .frame(minWidth: 290, maxWidth: 440, alignment: .leading)
                 
                 Spacer()
-                
-                // VOTES (▲ and ▼)
-                HStack(spacing: 8) {
-                    Button {
-                        onToggleVote(college, 1)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 11, weight: .bold))
-                            Text("\(upvotesCount)")
-                                .font(.subheadline)
-                                .fontWeight(.semibold)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(myVote == 1 ? Color.blue.opacity(0.2) : Color.secondary.opacity(0.12))
-                        .foregroundColor(myVote == 1 ? .blue : .primary)
-                        .cornerRadius(6)
-                    }
-                    .buttonStyle(.plain)
-                    .help(myVote == 1 ? "Remove upvote" : "Upvote this college")
-                    
-                    Button {
-                        onToggleVote(college, -1)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.down")
-                                .font(.system(size: 11, weight: .bold))
-                            Text("\(downvotesCount)")
-                                .font(.subheadline)
-                                .fontWeight(.semibold)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(myVote == -1 ? Color.red.opacity(0.2) : Color.secondary.opacity(0.12))
-                        .foregroundColor(myVote == -1 ? .red : .primary)
-                        .cornerRadius(6)
-                    }
-                    .buttonStyle(.plain)
-                    .help(myVote == -1 ? "Remove downvote" : "Downvote this college")
-                }
             }
         }
         .padding(.vertical, 12)

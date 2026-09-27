@@ -448,11 +448,13 @@ nonisolated struct SharedCollegeProgress: Codable, Hashable, Sendable {
     var sharedCollegeId: UUID
     var userId: UUID
     var appStatus: String?
+    var interestLevel: Int?
     
     enum CodingKeys: String, CodingKey {
         case sharedCollegeId = "shared_college_id"
         case userId = "user_id"
         case appStatus = "app_status"
+        case interestLevel = "interest_level"
     }
 }
 
