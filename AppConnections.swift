@@ -387,6 +387,7 @@ struct SharedCollegesView: View {
     @State private var myColleges: [PrivateCollege] = []
     
     @State private var showingAddCollegeSheet = false
+    @State private var showingFriendProfileSheet = false
     @State private var editingCollegeForProgress: SharedCollege?
     @State private var collegeToDelete: SharedCollege?
     @State private var showingDeleteConfirm = false
@@ -421,6 +422,58 @@ struct SharedCollegesView: View {
     
     var body: some View {
         VStack(spacing: 0) {
+            // Friend / Connection Header with "View Profile"
+            HStack(spacing: 12) {
+                Image(systemName: "person.2.circle.fill")
+                    .font(.title2)
+                    .foregroundColor(.accentColor)
+                
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(friendDisplayName)
+                            .font(.headline)
+                            .foregroundColor(.primary)
+                        
+                        Text("Connected Friend")
+                            .font(.caption2)
+                            .fontWeight(.semibold)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.accentColor.opacity(0.12))
+                            .foregroundColor(.accentColor)
+                            .clipShape(Capsule())
+                    }
+                    
+                    if let code = friendProfile?.friendCode, !code.isEmpty {
+                        Text("Friend Code: \(code)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                
+                Spacer()
+                
+                Button {
+                    showingFriendProfileSheet = true
+                } label: {
+                    Label("View Profile", systemImage: "person.crop.circle")
+                        .font(.subheadline)
+                        .fontWeight(.medium)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .help("View \(friendDisplayName)'s profile and shared colleges")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(Color(NSColor.controlBackgroundColor).opacity(0.8))
+            .overlay(
+                Rectangle()
+                    .frame(height: 1)
+                    .foregroundColor(Color.secondary.opacity(0.2)),
+                alignment: .bottom
+            )
+            
             if let errorMessage {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -530,6 +583,14 @@ struct SharedCollegesView: View {
                 initialNotes: prog.notes ?? ""
             ) { newStatus, newNotes in
                 try await saveMyProgress(for: col, status: newStatus, notes: newNotes)
+            }
+        }
+        .sheet(isPresented: $showingFriendProfileSheet) {
+            if let fId = friendId {
+                FriendProfileView(
+                    friendId: fId,
+                    fallbackProfile: friendProfile.map { ConnectedProfile(from: $0) }
+                )
             }
         }
         .confirmationDialog(
@@ -1056,7 +1117,7 @@ struct SharedCollegeCardView: View {
         .cornerRadius(10)
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.secondary.opacity(0.16), lineWidth: 1)
+                .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
         )
     }
     
@@ -1375,5 +1436,403 @@ struct EditMyProgressSheet: View {
             errorMessage = "Failed to save: \(error.localizedDescription)"
             isSaving = false
         }
+    }
+}
+
+// MARK: - Friend Profile View (Connected Peer Profile & Read-Only Shared Colleges)
+
+struct FriendProfileView: View {
+    let friendId: UUID
+    var fallbackProfile: ConnectedProfile? = nil
+    
+    @State private var profile: ConnectedProfile?
+    @State private var sharedColleges: [PrivateCollege] = []
+    @State private var isLoadingProfile = true
+    @State private var isLoadingColleges = false
+    @State private var isSharingDisabled = false
+    @State private var profileError: String?
+    @State private var collegesError: String?
+    @State private var copiedFriendCode = false
+    
+    @Environment(\.dismiss) private var dismiss
+    
+    var displayName: String {
+        if let username = profile?.username, !username.trimmingCharacters(in: .whitespaces).isEmpty {
+            return "@\(username)"
+        }
+        if let name = profile?.displayName, !name.trimmingCharacters(in: .whitespaces).isEmpty, !name.contains("@") {
+            return name
+        }
+        if let code = profile?.friendCode, !code.isEmpty {
+            return "Friend (\(code))"
+        }
+        return "Connected Friend"
+    }
+    
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    // Header Card: Friend Identity Banner
+                    HStack(spacing: 16) {
+                        Image(systemName: "person.crop.circle.fill")
+                            .font(.system(size: 52))
+                            .foregroundColor(.accentColor)
+                        
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text(displayName)
+                                    .font(.title2)
+                                    .fontWeight(.bold)
+                                    .foregroundColor(.primary)
+                                
+                                Text("Connected Friend")
+                                    .font(.caption2)
+                                    .fontWeight(.semibold)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.accentColor.opacity(0.14))
+                                    .foregroundColor(.accentColor)
+                                    .clipShape(Capsule())
+                            }
+                            
+                            if let code = profile?.friendCode, !code.isEmpty {
+                                HStack(spacing: 6) {
+                                    Text("Friend Code: \(code)")
+                                        .font(.subheadline)
+                                        .foregroundColor(.secondary)
+                                    
+                                    Button {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(code, forType: .string)
+                                        copiedFriendCode = true
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                                            copiedFriendCode = false
+                                        }
+                                    } label: {
+                                        Image(systemName: copiedFriendCode ? "checkmark" : "doc.on.doc")
+                                            .font(.caption)
+                                            .foregroundColor(copiedFriendCode ? .green : .secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Copy Friend Code")
+                                }
+                            }
+                        }
+                        
+                        Spacer()
+                    }
+                    .padding(18)
+                    .background(Color(NSColor.controlBackgroundColor))
+                    .cornerRadius(12)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                    )
+                    
+                    // Profile error if any
+                    if let profileError = profileError {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundColor(.red)
+                            Text(profileError)
+                                .font(.subheadline)
+                                .foregroundColor(.red)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.red.opacity(0.12))
+                        .cornerRadius(8)
+                    }
+                    
+                    // Shared Colleges Section
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "building.columns")
+                                .font(.title3)
+                                .foregroundColor(.accentColor)
+                            
+                            Text("My Colleges")
+                                .font(.title3)
+                                .fontWeight(.semibold)
+                            
+                            Spacer()
+                            
+                            if isLoadingColleges {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else if profile?.shareMyColleges == true && !sharedColleges.isEmpty {
+                                Text("\(sharedColleges.count) college\(sharedColleges.count == 1 ? "" : "s")")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                        
+                        Divider()
+                        
+                        // State Evaluation: Disabled, Loading, Error, Empty, or Colleges List
+                        if isLoadingProfile || isLoadingColleges {
+                            VStack(spacing: 12) {
+                                ProgressView()
+                                Text("Loading colleges...")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 32)
+                        } else if isSharingDisabled || profile?.shareMyColleges == false {
+                            // Privacy Disabled State
+                            VStack(spacing: 12) {
+                                Image(systemName: "lock.shield.fill")
+                                    .font(.system(size: 40))
+                                    .foregroundColor(.secondary.opacity(0.8))
+                                
+                                Text("College sharing is turned off")
+                                    .font(.headline)
+                                    .foregroundColor(.primary)
+                                
+                                Text("\(displayName) has not enabled college sharing with connected friends. Their private colleges, deadlines, and notes remain private.")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: 420)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 28)
+                            .padding(.horizontal, 16)
+                            .background(Color(NSColor.windowBackgroundColor).opacity(0.6))
+                            .cornerRadius(10)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+                            )
+                        } else if let collegesError = collegesError {
+                            // Error State
+                            VStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle")
+                                    .font(.title2)
+                                    .foregroundColor(.orange)
+                                Text("Unable to load colleges")
+                                    .font(.headline)
+                                Text(collegesError)
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                    .multilineTextAlignment(.center)
+                                
+                                Button("Try Again") {
+                                    Task { await loadData() }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .padding(.top, 4)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                        } else if sharedColleges.isEmpty {
+                            // Empty State (Sharing is ON, but no colleges added yet)
+                            VStack(spacing: 10) {
+                                Image(systemName: "tray")
+                                    .font(.system(size: 34))
+                                    .foregroundColor(.secondary)
+                                
+                                Text("No Colleges Shared Yet")
+                                    .font(.headline)
+                                
+                                Text("\(displayName) hasn't added any colleges to their list yet.")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 28)
+                        } else {
+                            // Read-only College Cards List
+                            VStack(spacing: 12) {
+                                ForEach(sharedColleges) { college in
+                                    ReadOnlyCollegeCardView(college: college)
+                                }
+                            }
+                        }
+                    }
+                    .padding(18)
+                    .background(Color(NSColor.controlBackgroundColor))
+                    .cornerRadius(12)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                    )
+                }
+                .padding(20)
+            }
+            .navigationTitle("Friend Profile")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .automatic) {
+                    Button {
+                        Task { await loadData() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(isLoadingProfile || isLoadingColleges)
+                    .help("Refresh Profile")
+                }
+            }
+            .task {
+                if let fallback = fallbackProfile {
+                    self.profile = fallback
+                }
+                await loadData()
+            }
+        }
+        .frame(minWidth: 580, minHeight: 480)
+    }
+    
+    private func loadData() async {
+        isLoadingProfile = true
+        profileError = nil
+        collegesError = nil
+        
+        do {
+            let fetchedProfile = try await FriendCollegesService.fetchFriendProfile(friendId: friendId)
+            await MainActor.run {
+                self.profile = fetchedProfile
+                self.isLoadingProfile = false
+            }
+            
+            // Check sharing status directly
+            if !fetchedProfile.shareMyColleges {
+                await MainActor.run {
+                    self.isSharingDisabled = true
+                    self.sharedColleges = []
+                    self.isLoadingColleges = false
+                }
+                return
+            }
+            
+            // Fetch colleges
+            await MainActor.run {
+                self.isSharingDisabled = false
+                self.isLoadingColleges = true
+            }
+            
+            do {
+                let colleges = try await FriendCollegesService.fetchSharedColleges(for: friendId)
+                await MainActor.run {
+                    self.sharedColleges = colleges
+                    self.isLoadingColleges = false
+                }
+            } catch let err as FriendCollegesError {
+                await MainActor.run {
+                    self.isLoadingColleges = false
+                    if err == .sharingDisabled {
+                        self.isSharingDisabled = true
+                        self.sharedColleges = []
+                    } else {
+                        self.collegesError = err.errorDescription ?? "Failed to load colleges."
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self.isLoadingColleges = false
+                    self.collegesError = "Failed to load colleges: \(error.localizedDescription)"
+                }
+            }
+        } catch {
+            await MainActor.run {
+                self.isLoadingProfile = false
+                self.profileError = "Could not retrieve friend profile: \(error.localizedDescription)"
+            }
+        }
+    }
+}
+
+// MARK: - Read-Only College Card View for Friend Profile
+
+struct ReadOnlyCollegeCardView: View {
+    let college: PrivateCollege
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Top Row: College Name + Badges
+            HStack(alignment: .center) {
+                Text(college.name)
+                    .font(.headline)
+                    .fontWeight(.bold)
+                    .foregroundColor(.primary)
+                
+                Spacer()
+                
+                HStack(spacing: 6) {
+                    if let status = college.progressStatus, !status.isEmpty {
+                        ProgressBadge(status: status)
+                    }
+                    if let commonApp = college.commonAppStatus, !commonApp.isEmpty {
+                        CommonAppBadge(status: commonApp)
+                    }
+                }
+            }
+            
+            Divider()
+                .opacity(0.3)
+            
+            // Dates Row
+            HStack(spacing: 24) {
+                // Application Opens
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar.badge.clock")
+                        .foregroundColor(.blue)
+                        .font(.subheadline)
+                        .frame(width: 16)
+                    
+                    if let openDate = college.appOpenDate {
+                        Text("Opens: \(openDate, format: .dateTime.month(.abbreviated).day().year())")
+                            .font(.subheadline)
+                            .fontWeight(.medium)
+                            .foregroundColor(.primary)
+                    } else {
+                        Text("Opens: Not specified")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                
+                // Application Deadline
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar")
+                        .foregroundColor(college.appDeadline.map { isOverdue($0) ? .red : .primary } ?? .secondary.opacity(0.5))
+                        .font(.subheadline)
+                        .frame(width: 16)
+                    
+                    if let deadline = college.appDeadline {
+                        Text("Deadline: \(deadline, format: .dateTime.month(.abbreviated).day().year())")
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                            .foregroundColor(isOverdue(deadline) ? .red : .primary)
+                    } else {
+                        Text("Deadline: Not specified")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                
+                Spacer()
+            }
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 14)
+        .background(Color(NSColor.windowBackgroundColor).opacity(0.6))
+        .cornerRadius(10)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+        )
+    }
+    
+    private func isOverdue(_ date: Date) -> Bool {
+        Calendar.current.startOfDay(for: date) < Calendar.current.startOfDay(for: Date())
     }
 }

@@ -261,6 +261,10 @@ struct ProfileView: View {
                 .padding(20)
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                )
                 
                 // Section 2: Friend Code & Connections
                 VStack(alignment: .leading, spacing: 16) {
@@ -320,6 +324,10 @@ struct ProfileView: View {
                 .padding(20)
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                )
                 
                 // Section 3: Privacy & Sharing Settings
                 if let prof = profile {
@@ -351,6 +359,10 @@ struct ProfileView: View {
                     .padding(20)
                     .background(Color(NSColor.controlBackgroundColor))
                     .cornerRadius(12)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                    )
                 }
                 
                 // Section 4: Account Actions & Sign Out
@@ -389,6 +401,10 @@ struct ProfileView: View {
                 .padding(20)
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                )
             }
             .padding(24)
             .frame(maxWidth: 820)

@@ -552,6 +552,10 @@ struct CollegeDetailView: View {
                 .padding(18)
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                )
                 
                 if let errorMessage {
                     HStack(spacing: 8) {
@@ -607,6 +611,10 @@ struct CollegeDetailView: View {
                         .padding(14)
                         .background(Color(NSColor.windowBackgroundColor))
                         .cornerRadius(10)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+                        )
                         
                         // Deadline
                         VStack(alignment: .leading, spacing: 6) {
@@ -637,11 +645,19 @@ struct CollegeDetailView: View {
                         .padding(14)
                         .background(Color(NSColor.windowBackgroundColor))
                         .cornerRadius(10)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+                        )
                     }
                 }
                 .padding(18)
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                )
                 
                 // Status & Common App Section
                 VStack(alignment: .leading, spacing: 14) {
@@ -697,6 +713,10 @@ struct CollegeDetailView: View {
                 .padding(18)
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                )
                 
                 // Requirements Checklist Section
                 VStack(alignment: .leading, spacing: 14) {
@@ -793,6 +813,10 @@ struct CollegeDetailView: View {
                 .padding(18)
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                )
                 
                 // Notes Section (Always shows user notes)
                 VStack(alignment: .leading, spacing: 10) {
@@ -833,6 +857,10 @@ struct CollegeDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                )
                 
                 // Bottom Delete College button
                 HStack {
