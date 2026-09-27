@@ -21,6 +21,47 @@ nonisolated struct Profile: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// Lightweight, read-only representation of a connected friend's profile.
+nonisolated struct ConnectedProfile: Identifiable, Hashable, Sendable {
+    let id: UUID
+    let username: String?
+    let displayName: String?
+    let friendCode: String
+    let shareMyColleges: Bool
+    
+    init(from profile: Profile) {
+        self.id = profile.id
+        self.username = profile.username
+        self.displayName = profile.displayName
+        self.friendCode = profile.friendCode
+        self.shareMyColleges = profile.shareMyColleges
+    }
+    
+    init(
+        id: UUID,
+        username: String?,
+        displayName: String?,
+        friendCode: String,
+        shareMyColleges: Bool
+    ) {
+        self.id = id
+        self.username = username
+        self.displayName = displayName
+        self.friendCode = friendCode
+        self.shareMyColleges = shareMyColleges
+    }
+    
+    var preferredName: String {
+        if let user = username, !user.trimmingCharacters(in: .whitespaces).isEmpty {
+            return user
+        }
+        if let name = displayName, !name.trimmingCharacters(in: .whitespaces).isEmpty, !name.contains("@") {
+            return name
+        }
+        return "Friend (\(friendCode))"
+    }
+}
+
 nonisolated public enum TaskPriority: Int, Codable, CaseIterable, Identifiable, Sendable, Comparable {
     case low = 0
     case medium = 1

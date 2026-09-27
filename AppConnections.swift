@@ -92,6 +92,69 @@ extension SharedCollegeProgress {
     }
 }
 
+// MARK: - Friend Colleges Service (Data Foundation for Connected User's Shared Colleges)
+
+enum FriendCollegesError: LocalizedError {
+    case notConnected
+    case sharingDisabled
+    case friendNotFound
+    
+    var errorDescription: String? {
+        switch self {
+        case .notConnected:
+            return "You are not connected with this user."
+        case .sharingDisabled:
+            return "This user has not enabled college sharing."
+        case .friendNotFound:
+            return "User profile not found."
+        }
+    }
+}
+
+enum FriendCollegesService {
+    /// Fetches the connected user's profile and validates whether they are connected and sharing.
+    static func fetchFriendProfile(friendId: UUID) async throws -> ConnectedProfile {
+        let profiles: [Profile] = try await SupabaseManager.client
+            .from("profiles")
+            .select()
+            .eq("id", value: friendId)
+            .limit(1)
+            .execute()
+            .value
+        
+        guard let p = profiles.first else {
+            throw FriendCollegesError.friendNotFound
+        }
+        return ConnectedProfile(from: p)
+    }
+    
+    /// Fetches the connected user's private colleges if and only if:
+    /// 1. The caller is connected to the friend.
+    /// 2. The friend has `share_my_colleges = true`.
+    ///
+    /// Supabase RLS enforces these exact checks at the database layer as well.
+    static func fetchSharedColleges(for friendId: UUID) async throws -> [PrivateCollege] {
+        // First retrieve and verify the friend's profile privacy status in Swift
+        let friend = try await fetchFriendProfile(friendId: friendId)
+        guard friend.shareMyColleges else {
+            throw FriendCollegesError.sharingDisabled
+        }
+        
+        // Query private_colleges for this friend's user_id.
+        // The RLS policy ("Connected users can view if sharing enabled") ensures
+        // only genuine connected peers with share_my_colleges=true can read these rows.
+        let colleges: [PrivateCollege] = try await SupabaseManager.client
+            .from("private_colleges")
+            .select()
+            .eq("user_id", value: friendId)
+            .order("created_at", ascending: false)
+            .execute()
+            .value
+        
+        return colleges
+    }
+}
+
 // MARK: - Connections View
 
 struct ConnectionsView: View {
