@@ -181,8 +181,6 @@ struct ProfileView: View {
                             .fontWeight(.semibold)
                     }
                     
-                    Divider()
-                    
                     // Username row
                     HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -236,8 +234,6 @@ struct ProfileView: View {
                         }
                     }
                     
-                    Divider()
-                    
                     // Email row (Read-only for safety)
                     HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -276,8 +272,6 @@ struct ProfileView: View {
                             .font(.title3)
                             .fontWeight(.semibold)
                     }
-                    
-                    Divider()
                     
                     HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 6) {
@@ -341,8 +335,6 @@ struct ProfileView: View {
                                 .fontWeight(.semibold)
                         }
                         
-                        Divider()
-                        
                         Toggle("Allow Connected Friends to View My Private Colleges", isOn: Binding(
                             get: { prof.shareMyColleges },
                             set: { newValue in
@@ -375,8 +367,6 @@ struct ProfileView: View {
                             .font(.title3)
                             .fontWeight(.semibold)
                     }
-                    
-                    Divider()
                     
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {

@@ -170,98 +170,167 @@ struct ConnectionsView: View {
     }
     
     var body: some View {
-        List {
-            // Your Friend Code Section
-            Section {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Your Friend Code")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                        Text(myFriendCode.isEmpty ? "Loading..." : myFriendCode)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Section 1: Your Friend Code
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "person.2.circle")
                             .font(.title3)
-                            .fontWeight(.bold)
-                            .textSelection(.enabled)
+                            .foregroundColor(.accentColor)
+                        Text("Connect with Friends")
+                            .font(.title3)
+                            .fontWeight(.semibold)
                     }
                     
-                    Spacer()
-                    
-                    Button {
-                        if !myFriendCode.isEmpty {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(myFriendCode, forType: .string)
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Your Friend Code")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                            Text(myFriendCode.isEmpty ? "Loading..." : myFriendCode)
+                                .font(.system(.title2, design: .monospaced))
+                                .fontWeight(.bold)
+                                .foregroundColor(.primary)
+                                .textSelection(.enabled)
+                            Text("Share this code with your college buddy so they can connect with you.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
                         }
-                    } label: {
-                        Label("Copy Code", systemImage: "doc.on.doc")
+                        
+                        Spacer()
+                        
+                        Button {
+                            if !myFriendCode.isEmpty {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(myFriendCode, forType: .string)
+                            }
+                        } label: {
+                            Label("Copy Code", systemImage: "doc.on.doc")
+                                .padding(.horizontal, 4)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        .disabled(myFriendCode.isEmpty)
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(myFriendCode.isEmpty)
                 }
-                .padding(.vertical, 4)
-            } header: {
-                Text("Connect with Friends")
-            } footer: {
-                Text("Share this code with your college buddy so they can connect with you.")
-            }
-            
-            // Add Friend Section
-            Section("Add a Friend") {
-                HStack {
-                    TextField("Enter Friend Code (e.g. 8a9b2c3d)", text: $friendCode)
-                        .textFieldStyle(.roundedBorder)
-                    
-                    Button("Connect") {
-                        Task { await addConnection() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(friendCode.trimmingCharacters(in: .whitespaces).isEmpty || isConnecting)
-                }
+                .padding(20)
+                .background(Color(NSColor.controlBackgroundColor))
+                .cornerRadius(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                )
                 
-                if let errorMessage {
-                    Text(errorMessage)
-                        .foregroundColor(.red)
-                        .font(.caption)
+                // Section 2: Add a Friend
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "person.badge.plus")
+                            .font(.title3)
+                            .foregroundColor(.accentColor)
+                        Text("Add a Friend")
+                            .font(.title3)
+                            .fontWeight(.semibold)
+                    }
+                    
+                    HStack(spacing: 12) {
+                        TextField("Enter Friend Code (e.g. 8a9b2c3d)", text: $friendCode)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.body)
+                        
+                        Button("Connect") {
+                            Task { await addConnection() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.regular)
+                        .disabled(friendCode.trimmingCharacters(in: .whitespaces).isEmpty || isConnecting)
+                    }
+                    
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .foregroundColor(.red)
+                            .font(.caption)
+                    }
                 }
-            }
-            
-            // My Connections List
-            Section("Connections & Shared Pools") {
-                if connections.isEmpty && !isLoading {
-                    Text("No connections yet. Add a friend using their Friend Code above to start sharing colleges.")
-                        .foregroundColor(.secondary)
-                        .font(.subheadline)
-                        .padding(.vertical, 6)
-                } else {
-                    ForEach(connections) { conn in
-                        NavigationLink(destination: SharedCollegesView(connection: conn)) {
-                            HStack(spacing: 12) {
-                                Image(systemName: "person.2.circle.fill")
-                                    .font(.title2)
-                                    .foregroundColor(.accentColor)
-                                
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(friendDisplayName(for: conn))
-                                        .font(.headline)
-                                        .foregroundColor(.primary)
-                                    
-                                    if let code = friendProfile(for: conn)?.friendCode {
-                                        Text("Code: \(code)")
+                .padding(20)
+                .background(Color(NSColor.controlBackgroundColor))
+                .cornerRadius(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                )
+                
+                // Section 3: Connections & Shared Pools
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "person.2.fill")
+                            .font(.title3)
+                            .foregroundColor(.accentColor)
+                        Text("Connections & Shared Pools")
+                            .font(.title3)
+                            .fontWeight(.semibold)
+                    }
+                    
+                    if connections.isEmpty && !isLoading {
+                        Text("No connections yet. Add a friend using their Friend Code above to start sharing colleges.")
+                            .foregroundColor(.secondary)
+                            .font(.subheadline)
+                            .padding(.vertical, 8)
+                    } else {
+                        VStack(spacing: 8) {
+                            ForEach(connections) { conn in
+                                NavigationLink(destination: SharedCollegesView(connection: conn)) {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "person.2.circle.fill")
+                                            .font(.title2)
+                                            .foregroundColor(.accentColor)
+                                        
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(friendDisplayName(for: conn))
+                                                .font(.headline)
+                                                .foregroundColor(.primary)
+                                            
+                                            if let code = friendProfile(for: conn)?.friendCode {
+                                                Text("Code: \(code)")
+                                                    .font(.caption)
+                                                    .foregroundColor(.secondary)
+                                            }
+                                        }
+                                        
+                                        Spacer()
+                                        
+                                        Text("View Shared Pool")
                                             .font(.caption)
                                             .foregroundColor(.secondary)
+                                        
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary.opacity(0.6))
                                     }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 12)
+                                    .background(Color(NSColor.windowBackgroundColor).opacity(0.6))
+                                    .cornerRadius(8)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .stroke(Color.secondary.opacity(0.18), lineWidth: 1)
+                                    )
                                 }
-                                
-                                Spacer()
-                                
-                                Text("View Shared Pool")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
+                                .buttonStyle(.plain)
                             }
-                            .padding(.vertical, 4)
                         }
                     }
                 }
+                .padding(20)
+                .background(Color(NSColor.controlBackgroundColor))
+                .cornerRadius(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                )
             }
+            .padding(24)
+            .frame(maxWidth: 820)
         }
         .navigationTitle("Shared Colleges")
         .task {
@@ -467,12 +536,6 @@ struct SharedCollegesView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .background(Color(NSColor.controlBackgroundColor).opacity(0.8))
-            .overlay(
-                Rectangle()
-                    .frame(height: 1)
-                    .foregroundColor(Color.secondary.opacity(0.2)),
-                alignment: .bottom
-            )
             
             if let errorMessage {
                 HStack(spacing: 8) {
@@ -1567,8 +1630,6 @@ struct FriendProfileView: View {
                                     .foregroundColor(.secondary)
                             }
                         }
-                        
-                        Divider()
                         
                         // State Evaluation: Disabled, Loading, Error, Empty, or Colleges List
                         if isLoadingProfile || isLoadingColleges {
