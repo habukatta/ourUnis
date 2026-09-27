@@ -479,11 +479,19 @@ struct AuthView: View {
                     let username: String
                     let display_name: String
                 }
-                try? await SupabaseManager.client
-                    .from("profiles")
-                    .update(ProfileInitial(username: trimmedUser, display_name: trimmedUser))
-                    .eq("id", value: userId)
-                    .execute()
+                do {
+                    try await SupabaseManager.client
+                        .from("profiles")
+                        .update(ProfileInitial(
+                            username: trimmedUser,
+                            display_name: trimmedUser
+                        ))
+                        .eq("id", value: userId)
+                        .execute()
+                } catch {
+                    errorMessage = "Account created, but your username could not be saved: \(error.localizedDescription)"
+                    return
+                }
             } else {
                 let trimmedIdentifier = loginIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmedIdentifier.isEmpty else {
