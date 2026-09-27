@@ -215,6 +215,7 @@ struct ConnectionsView: View {
                     }
                 }
                 .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(12)
                 .overlay(
@@ -253,6 +254,7 @@ struct ConnectionsView: View {
                     }
                 }
                 .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(12)
                 .overlay(
@@ -260,13 +262,13 @@ struct ConnectionsView: View {
                         .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
                 )
                 
-                // Section 3: Connections & Shared Pools
+                // Section 3: Connections and Groups
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 8) {
                         Image(systemName: "person.2.fill")
                             .font(.title3)
                             .foregroundColor(.accentColor)
-                        Text("Connections & Shared Pools")
+                        Text("Connections and Groups")
                             .font(.title3)
                             .fontWeight(.semibold)
                     }
@@ -299,8 +301,9 @@ struct ConnectionsView: View {
                                         
                                         Spacer()
                                         
-                                        Text("View Shared Pool")
+                                        Text("View Shared Colleges")
                                             .font(.caption)
+                                            .fontWeight(.medium)
                                             .foregroundColor(.secondary)
                                         
                                         Image(systemName: "chevron.right")
@@ -313,7 +316,7 @@ struct ConnectionsView: View {
                                     .cornerRadius(8)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 8)
-                                            .stroke(Color.secondary.opacity(0.18), lineWidth: 1)
+                                            .stroke(Color.secondary.opacity(0.22), lineWidth: 1)
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -322,6 +325,7 @@ struct ConnectionsView: View {
                     }
                 }
                 .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(12)
                 .overlay(
@@ -330,7 +334,7 @@ struct ConnectionsView: View {
                 )
             }
             .padding(24)
-            .frame(maxWidth: 820)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle("Shared Colleges")
         .task {
@@ -536,6 +540,10 @@ struct SharedCollegesView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .background(Color(NSColor.controlBackgroundColor).opacity(0.8))
+            .overlay(
+                Rectangle()
+                    .stroke(Color.secondary.opacity(0.35), lineWidth: 1)
+            )
             
             if let errorMessage {
                 HStack(spacing: 8) {
@@ -1180,7 +1188,7 @@ struct SharedCollegeCardView: View {
         .cornerRadius(10)
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                .stroke(Color.secondary.opacity(0.36), lineWidth: 1.25)
         )
     }
     
