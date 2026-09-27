@@ -112,11 +112,14 @@ final class AuthViewModel {
     
     private init() {
         authEventSubscription = Task {
-            for await (_, session) in SupabaseManager.client.auth.authStateChanges {
-                self.isAuthenticated = session != nil
-                if session != nil {
+            for await (event, session) in SupabaseManager.client.auth.authStateChanges {
+                // If a session exists, check whether it is valid or expired.
+                // In Supabase Swift SDK, .initialSession can emit stored local session before/during refresh attempts.
+                if let session = session, !session.isExpired {
+                    self.isAuthenticated = true
                     await self.fetchProfile()
-                } else {
+                } else if event == .signedOut || session == nil || (session?.isExpired == true && event != .tokenRefreshed) {
+                    self.isAuthenticated = false
                     self.currentProfile = nil
                     self.currentUserEmail = nil
                 }
@@ -126,9 +129,15 @@ final class AuthViewModel {
     
     func checkSession() async {
         do {
-            _ = try await SupabaseManager.client.auth.session
-            isAuthenticated = true
-            await fetchProfile()
+            let session = try await SupabaseManager.client.auth.session
+            if !session.isExpired {
+                isAuthenticated = true
+                await fetchProfile()
+            } else {
+                isAuthenticated = false
+                currentProfile = nil
+                currentUserEmail = nil
+            }
         } catch {
             isAuthenticated = false
             currentProfile = nil
