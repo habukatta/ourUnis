@@ -2849,7 +2849,7 @@ struct SharedCollegesView: View {
             let payload = SharedCollegeProgress.formatPayload(status: initialStatus, notes: initialNotes)
             let initialProg = SharedCollegeProgress(sharedCollegeId: scId, userId: uid, appStatus: payload, interestLevel: nil)
             
-            try? await SupabaseManager.client
+            _ = try await SupabaseManager.client
                 .from("shared_college_progress")
                 .upsert(initialProg)
                 .execute()
