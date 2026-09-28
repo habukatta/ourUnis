@@ -47,7 +47,7 @@ struct MainNavigationView: View {
                         Label("My Colleges", systemImage: "building.columns")
                     }
                     NavigationLink(destination: ConnectionsView()) {
-                        Label("Connections & Groups", systemImage: "person.2")
+                        Label("Shared Colleges", systemImage: "person.2")
                     }
                 }
                 
@@ -71,10 +71,139 @@ struct MainNavigationView: View {
                 }
             }
             .navigationTitle("Luh App")
+            .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 320)
         } detail: {
-            Text("Select an item from the sidebar")
-                .foregroundColor(.secondary)
+            HomeWelcomeView()
         }
+    }
+}
+
+// MARK: - Welcome / Landing View
+
+struct HomeWelcomeView: View {
+    var authVM = AuthViewModel.shared
+    
+    var welcomeGreeting: String {
+        if let username = authVM.currentProfile?.username, !username.isEmpty {
+            return "Welcome back, @\(username)"
+        } else if let name = authVM.currentProfile?.displayName, !name.isEmpty, !name.contains("@") {
+            return "Welcome back, \(name)"
+        }
+        return "Welcome back"
+    }
+    
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 28) {
+                // Header section
+                VStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.accentColor.opacity(0.12))
+                            .frame(width: 68, height: 68)
+                        
+                        Image(systemName: "graduationcap.fill")
+                            .font(.system(size: 32))
+                            .foregroundColor(.accentColor)
+                    }
+                    .padding(.top, 24)
+                    
+                    VStack(spacing: 6) {
+                        Text(welcomeGreeting)
+                            .font(.system(size: 26, weight: .bold))
+                            .foregroundColor(.primary)
+                        
+                        Text("Stay on top of school, college applications, and everything in between.")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 480)
+                    }
+                }
+                
+                // Informational Overview Cards
+                VStack(spacing: 12) {
+                    WelcomeInfoCard(
+                        icon: "checklist",
+                        iconColor: .accentColor,
+                        title: "Daily Tasks",
+                        description: "Organize your schoolwork, daily deadlines, and personal to-dos in one focused planner."
+                    )
+                    
+                    WelcomeInfoCard(
+                        icon: "building.columns.fill",
+                        iconColor: .indigo,
+                        title: "My Colleges",
+                        description: "Track target colleges, application deadlines, statuses, and personal notes as you apply."
+                    )
+                    
+                    WelcomeInfoCard(
+                        icon: "person.2.fill",
+                        iconColor: .teal,
+                        title: "Shared Colleges",
+                        description: "Collaborate with friends and group members, compare college lists, and share application progress."
+                    )
+                }
+                .frame(maxWidth: 540)
+                
+                // Subtle sidebar prompt
+                HStack(spacing: 6) {
+                    Image(systemName: "sidebar.left")
+                        .font(.caption)
+                    Text("Select a section from the sidebar to get started")
+                        .font(.caption)
+                }
+                .foregroundColor(.secondary.opacity(0.7))
+                .padding(.top, 4)
+                .padding(.bottom, 28)
+            }
+            .padding(.horizontal, 32)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Color(NSColor.windowBackgroundColor))
+    }
+}
+
+struct WelcomeInfoCard: View {
+    let icon: String
+    let iconColor: Color
+    let title: String
+    let description: String
+    
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(iconColor.opacity(0.12))
+                    .frame(width: 36, height: 36)
+                
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(iconColor)
+            }
+            
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundColor(.primary)
+                
+                Text(description)
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            
+            Spacer()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(NSColor.controlBackgroundColor))
+        .cornerRadius(10)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+        )
     }
 }
 

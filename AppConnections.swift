@@ -751,7 +751,7 @@ struct ConnectionsView: View {
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .navigationTitle("Connections and Groups")
+        .navigationTitle("Shared Colleges")
         .task {
             await fetchConnections()
             await fetchGroups()
