@@ -1424,7 +1424,7 @@ struct GroupDetailView: View {
     }
 }
 
-// MARK: - Group College Card View (Visually Identical to SharedCollegeCardView)
+// MARK: - Group College Card View (Visually & Structurally Matching SharedCollegeCardView)
 
 struct GroupCollegeCardView: View {
     let college: GroupCollege
@@ -1505,8 +1505,103 @@ struct GroupCollegeCardView: View {
                 .buttonStyle(.plain)
                 .help("Remove from group")
             }
+            
+            Divider()
+                .opacity(0.3)
+            
+            // BOTTOM ROW: Personal Progress & Personal Interest (Matching SharedCollegeCardView)
+            HStack(alignment: .top, spacing: 20) {
+                // YOU Section (Status, Notes, Interactive Interest Selector)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text("You:")
+                            .font(.subheadline)
+                            .fontWeight(.bold)
+                            .foregroundColor(.primary)
+                        
+                        ProgressBadge(status: "Not Started")
+                        
+                        Button {
+                            // Placeholder for Phase 2B progress editing
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "pencil")
+                                    .font(.system(size: 9))
+                                Text("Edit")
+                                    .font(.caption2)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.secondary.opacity(0.12))
+                            .cornerRadius(4)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Update your status and notes")
+                    }
+                    
+                    Text("No notes added")
+                        .font(.caption)
+                        .foregroundColor(.secondary.opacity(0.6))
+                    
+                    // You: Personal Interest Selector (Interactive)
+                    HStack(spacing: 6) {
+                        Text("Interest:")
+                            .font(.caption)
+                            .fontWeight(.medium)
+                            .foregroundColor(.secondary)
+                        
+                        PersonalInterestSelectorView(
+                            interestLevel: nil,
+                            isInteractive: true,
+                            onSelect: { _ in
+                                // Placeholder for Phase 2B interest selection
+                            }
+                        )
+                    }
+                    .padding(.top, 2)
+                }
+                .frame(minWidth: 290, maxWidth: 440, alignment: .leading)
+                
+                Divider()
+                    .frame(height: 58)
+                    .opacity(0.3)
+                
+                // GROUP / PEERS Section (Status, Notes, Read-only Interest Display)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text("Group:")
+                            .font(.subheadline)
+                            .fontWeight(.bold)
+                            .foregroundColor(.primary)
+                        
+                        ProgressBadge(status: "Not Started")
+                    }
+                    
+                    Text("No notes added")
+                        .font(.caption)
+                        .foregroundColor(.secondary.opacity(0.6))
+                    
+                    // Group: Interest Display (Read-Only)
+                    HStack(spacing: 6) {
+                        Text("Interest:")
+                            .font(.caption)
+                            .fontWeight(.medium)
+                            .foregroundColor(.secondary)
+                        
+                        Text("No interest selected yet")
+                            .font(.caption)
+                            .italic()
+                            .foregroundColor(.secondary.opacity(0.7))
+                            .padding(.vertical, 2)
+                    }
+                    .padding(.top, 2)
+                }
+                .frame(minWidth: 290, maxWidth: 440, alignment: .leading)
+                
+                Spacer()
+            }
         }
-        .padding(.vertical, 14)
+        .padding(.vertical, 12)
         .padding(.horizontal, 14)
         .background(Color(NSColor.controlBackgroundColor).opacity(0.55))
         .cornerRadius(10)
