@@ -464,6 +464,14 @@ struct ConnectionsView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     
+    // Groups state
+    @State private var groups: [Group] = []
+    @State private var groupMemberships: [UUID: GroupMember] = [:]
+    @State private var isLoadingGroups = false
+    @State private var groupsErrorMessage: String?
+    @State private var showingCreateGroupSheet = false
+    @State private var showingJoinGroupSheet = false
+    
     var myFriendCode: String {
         AuthViewModel.shared.currentProfile?.friendCode ?? ""
     }
@@ -561,13 +569,13 @@ struct ConnectionsView: View {
                         .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
                 )
                 
-                // Section 3: Connections and Groups
+                // Section 3: Connections
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 8) {
-                        Image(systemName: "person.2.fill")
+                        Image(systemName: "person.fill")
                             .font(.title3)
                             .foregroundColor(.accentColor)
-                        Text("Connections and Groups")
+                        Text("Connections")
                             .font(.title3)
                             .fontWeight(.semibold)
                     }
@@ -582,7 +590,7 @@ struct ConnectionsView: View {
                             ForEach(connections) { conn in
                                 NavigationLink(destination: SharedCollegesView(connection: conn)) {
                                     HStack(spacing: 12) {
-                                        Image(systemName: "person.2.circle.fill")
+                                        Image(systemName: "person.circle.fill")
                                             .font(.title2)
                                             .foregroundColor(.accentColor)
                                         
@@ -631,13 +639,192 @@ struct ConnectionsView: View {
                     RoundedRectangle(cornerRadius: 12)
                         .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
                 )
+                
+                // Section 4: Groups
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .center) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "person.2.circle.fill")
+                                .font(.title3)
+                                .foregroundColor(.accentColor)
+                            Text("Groups")
+                                .font(.title3)
+                                .fontWeight(.semibold)
+                        }
+                        
+                        Spacer()
+                        
+                        HStack(spacing: 10) {
+                            Button {
+                                showingJoinGroupSheet = true
+                            } label: {
+                                Label("Join Group", systemImage: "arrow.right.circle")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.regular)
+                            
+                            Button {
+                                showingCreateGroupSheet = true
+                            } label: {
+                                Label("Create Group", systemImage: "plus")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.regular)
+                        }
+                    }
+                    
+                    if let groupsErrorMessage {
+                        Text(groupsErrorMessage)
+                            .foregroundColor(.red)
+                            .font(.caption)
+                    }
+                    
+                    if isLoadingGroups && groups.isEmpty {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Loading groups...")
+                                .foregroundColor(.secondary)
+                                .font(.subheadline)
+                        }
+                        .padding(.vertical, 8)
+                    } else if groups.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("No groups yet.")
+                                .font(.headline)
+                                .foregroundColor(.primary)
+                            Text("Create a group to collaborate with friends, or join an existing group with a join code.")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.vertical, 8)
+                    } else {
+                        VStack(spacing: 8) {
+                            ForEach(groups) { grp in
+                                NavigationLink(destination: GroupDetailView(group: grp, userRole: userRole(for: grp))) {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "person.2.circle.fill")
+                                            .font(.title2)
+                                            .foregroundColor(.accentColor)
+                                        
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 8) {
+                                                Text(grp.name)
+                                                    .font(.headline)
+                                                    .foregroundColor(.primary)
+                                                
+                                                Text(userRole(for: grp))
+                                                    .font(.caption2)
+                                                    .fontWeight(.semibold)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(Color.accentColor.opacity(0.12))
+                                                    .foregroundColor(.accentColor)
+                                                    .cornerRadius(4)
+                                            }
+                                            
+                                            Text("Code: \(grp.joinCode)")
+                                                .font(.caption)
+                                                .foregroundColor(.secondary)
+                                        }
+                                        
+                                        Spacer()
+                                        
+                                        Text("View Group Colleges")
+                                            .font(.caption)
+                                            .fontWeight(.medium)
+                                            .foregroundColor(.secondary)
+                                        
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary.opacity(0.6))
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 12)
+                                    .background(Color(NSColor.windowBackgroundColor).opacity(0.6))
+                                    .cornerRadius(8)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .stroke(Color.secondary.opacity(0.22), lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(NSColor.controlBackgroundColor))
+                .cornerRadius(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                )
             }
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .navigationTitle("Shared Colleges")
+        .navigationTitle("Connections and Groups")
         .task {
             await fetchConnections()
+            await fetchGroups()
+        }
+        .sheet(isPresented: $showingCreateGroupSheet) {
+            CreateGroupSheet { newGroup in
+                await MainActor.run {
+                    groups.insert(newGroup, at: 0)
+                }
+                await fetchGroups()
+            }
+        }
+        .sheet(isPresented: $showingJoinGroupSheet) {
+            JoinGroupSheet {
+                await fetchGroups()
+            }
+        }
+    }
+    
+    private func userRole(for group: Group) -> String {
+        let myId = AuthViewModel.shared.currentProfile?.id
+        if group.createdBy == myId {
+            return "Owner"
+        }
+        if let gId = group.id, let membership = groupMemberships[gId] {
+            return membership.role.capitalized
+        }
+        return "Member"
+    }
+    
+    private func fetchGroups() async {
+        isLoadingGroups = true
+        groupsErrorMessage = nil
+        do {
+            let fetched = try await GroupsService.fetchMyGroups()
+            let myId = AuthViewModel.shared.currentProfile?.id
+            
+            var membershipMap: [UUID: GroupMember] = [:]
+            if let myId = myId {
+                for g in fetched {
+                    if let gid = g.id {
+                        let members = try? await GroupsService.fetchGroupMembers(groupId: gid)
+                        if let myMember = members?.first(where: { $0.userId == myId }) {
+                            membershipMap[gid] = myMember
+                        }
+                    }
+                }
+            }
+            
+            await MainActor.run {
+                self.groups = fetched
+                self.groupMemberships = membershipMap
+                self.isLoadingGroups = false
+            }
+        } catch {
+            await MainActor.run {
+                self.groupsErrorMessage = "Failed to load groups: \(error.localizedDescription)"
+                self.isLoadingGroups = false
+            }
         }
     }
     
@@ -744,6 +931,350 @@ struct ConnectionsView: View {
             errorMessage = error.localizedDescription
             isConnecting = false
         }
+    }
+}
+
+// MARK: - Create Group Sheet
+
+struct CreateGroupSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var onCreated: (Group) async -> Void
+    
+    @State private var groupName = ""
+    @State private var isSubmitting = false
+    @State private var errorMessage: String?
+    @State private var createdGroup: Group?
+    @State private var copiedCode = false
+    
+    var body: some View {
+        VStack(spacing: 20) {
+            HStack {
+                Text(createdGroup == nil ? "Create a New Group" : "Group Created!")
+                    .font(.title3)
+                    .fontWeight(.semibold)
+                Spacer()
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundColor(.secondary)
+                        .font(.title3)
+                }
+                .buttonStyle(.plain)
+            }
+            
+            if let group = createdGroup {
+                // Success screen with Join Code
+                VStack(spacing: 16) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 44))
+                        .foregroundColor(.green)
+                    
+                    Text(group.name)
+                        .font(.headline)
+                    
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Group Join Code")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        
+                        HStack {
+                            Text(group.joinCode)
+                                .font(.system(.title3, design: .monospaced))
+                                .fontWeight(.bold)
+                                .textSelection(.enabled)
+                            
+                            Spacer()
+                            
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(group.joinCode, forType: .string)
+                                copiedCode = true
+                            } label: {
+                                Label(copiedCode ? "Copied" : "Copy Code", systemImage: copiedCode ? "checkmark" : "doc.on.doc")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(10)
+                        .background(Color(NSColor.textBackgroundColor))
+                        .cornerRadius(6)
+                    }
+                    .frame(maxWidth: .infinity)
+                    
+                    Text("Share this join code with your friends so they can join this group.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                    
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .padding(.top, 8)
+                }
+                .padding(.vertical, 8)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Group Name")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                    
+                    TextField("e.g. Stanford Dream Team, Ivy League Study Group", text: $groupName)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body)
+                }
+                
+                if let errorMessage {
+                    Text(errorMessage)
+                        .foregroundColor(.red)
+                        .font(.caption)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                
+                HStack {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isSubmitting)
+                    
+                    Spacer()
+                    
+                    Button {
+                        Task { await handleCreate() }
+                    } label: {
+                        if isSubmitting {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Text("Create")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSubmitting)
+                }
+                .padding(.top, 8)
+            }
+        }
+        .padding(24)
+        .frame(width: 440)
+    }
+    
+    private func handleCreate() async {
+        isSubmitting = true
+        errorMessage = nil
+        do {
+            let newGroup = try await GroupsService.createGroup(name: groupName)
+            await onCreated(newGroup)
+            await MainActor.run {
+                self.createdGroup = newGroup
+                self.isSubmitting = false
+            }
+        } catch {
+            await MainActor.run {
+                self.errorMessage = "Failed to create group: \(error.localizedDescription)"
+                self.isSubmitting = false
+            }
+        }
+    }
+}
+
+// MARK: - Join Group Sheet
+
+struct JoinGroupSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var onJoined: () async -> Void
+    
+    @State private var joinCode = ""
+    @State private var isSubmitting = false
+    @State private var errorMessage: String?
+    
+    var body: some View {
+        VStack(spacing: 20) {
+            HStack {
+                Text("Join a Group")
+                    .font(.title3)
+                    .fontWeight(.semibold)
+                Spacer()
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundColor(.secondary)
+                        .font(.title3)
+                }
+                .buttonStyle(.plain)
+            }
+            
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Enter the 8-character join code provided by the group creator.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                
+                TextField("Join Code (e.g. 8a9b2c3d)", text: $joinCode)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.body)
+            }
+            
+            if let errorMessage {
+                Text(errorMessage)
+                    .foregroundColor(.red)
+                    .font(.caption)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            
+            HStack {
+                Button("Cancel") {
+                    dismiss()
+                }
+                .buttonStyle(.bordered)
+                .disabled(isSubmitting)
+                
+                Spacer()
+                
+                Button {
+                    Task { await handleJoin() }
+                } label: {
+                    if isSubmitting {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Text("Join")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(joinCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSubmitting)
+            }
+            .padding(.top, 8)
+        }
+        .padding(24)
+        .frame(width: 420)
+    }
+    
+    private func handleJoin() async {
+        isSubmitting = true
+        errorMessage = nil
+        do {
+            _ = try await GroupsService.joinGroupByCode(joinCode)
+            await onJoined()
+            await MainActor.run {
+                self.isSubmitting = false
+                dismiss()
+            }
+        } catch {
+            await MainActor.run {
+                self.errorMessage = "Failed to join group. Please check the code and try again."
+                self.isSubmitting = false
+            }
+        }
+    }
+}
+
+// MARK: - Group Detail View (Phase 1 Placeholder)
+
+struct GroupDetailView: View {
+    let group: Group
+    var userRole: String = "Member"
+    
+    @State private var copiedCode = false
+    
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Header Card
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "person.2.circle.fill")
+                            .font(.system(size: 36))
+                            .foregroundColor(.accentColor)
+                        
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text(group.name)
+                                    .font(.title2)
+                                    .fontWeight(.bold)
+                                
+                                Text(userRole)
+                                    .font(.caption2)
+                                    .fontWeight(.semibold)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.12))
+                                    .foregroundColor(.accentColor)
+                                    .cornerRadius(4)
+                            }
+                            
+                            HStack(spacing: 8) {
+                                Text("Join Code:")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                
+                                Text(group.joinCode)
+                                    .font(.system(.subheadline, design: .monospaced))
+                                    .fontWeight(.semibold)
+                                    .foregroundColor(.primary)
+                                    .textSelection(.enabled)
+                                
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(group.joinCode, forType: .string)
+                                    copiedCode = true
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                                        copiedCode = false
+                                    }
+                                } label: {
+                                    Label(copiedCode ? "Copied" : "Copy", systemImage: copiedCode ? "checkmark" : "doc.on.doc")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                        
+                        Spacer()
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(NSColor.controlBackgroundColor))
+                .cornerRadius(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                )
+                
+                // Group Shared Colleges Placeholder Area
+                VStack(spacing: 16) {
+                    Image(systemName: "building.columns")
+                        .font(.system(size: 48))
+                        .foregroundColor(.secondary)
+                    
+                    Text("Group Shared Colleges")
+                        .font(.title3)
+                        .fontWeight(.semibold)
+                    
+                    Text("Group colleges, collaborative voting, notes, and member interest levels will be implemented in the next phase.")
+                        .font(.body)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 50)
+                .padding(.horizontal, 20)
+                .background(Color(NSColor.controlBackgroundColor))
+                .cornerRadius(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                )
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .navigationTitle(group.name)
     }
 }
 

@@ -47,7 +47,7 @@ struct MainNavigationView: View {
                         Label("My Colleges", systemImage: "building.columns")
                     }
                     NavigationLink(destination: ConnectionsView()) {
-                        Label("Shared Colleges", systemImage: "person.2")
+                        Label("Connections & Groups", systemImage: "person.2")
                     }
                 }
                 
