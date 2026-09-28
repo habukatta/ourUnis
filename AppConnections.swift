@@ -155,6 +155,305 @@ enum FriendCollegesService {
     }
 }
 
+// MARK: - Groups Service (Data Access Layer for Groups, Group Colleges, Progress & Votes)
+
+enum GroupsServiceError: LocalizedError {
+    case notAuthenticated
+    case groupNotFound
+    case invalidJoinCode
+    case missingId
+    
+    var errorDescription: String? {
+        switch self {
+        case .notAuthenticated:
+            return "You must be signed in to perform this action."
+        case .groupNotFound:
+            return "Group not found."
+        case .invalidJoinCode:
+            return "Invalid group join code. Please check the code and try again."
+        case .missingId:
+            return "Item ID is missing."
+        }
+    }
+}
+
+enum GroupsService {
+    /// Helper to get current authenticated user's ID
+    static func currentUserId() async throws -> UUID {
+        if let session = try? await SupabaseManager.client.auth.session, !session.isExpired {
+            return session.user.id
+        }
+        let user = try await SupabaseManager.client.auth.user()
+        return user.id
+    }
+    
+    // MARK: 1. Create a Group
+    /// Creates a group. Relies on database trigger `on_group_created` to automatically insert
+    /// the creator's `group_members` row with role "owner".
+    static func createGroup(name: String) async throws -> Group {
+        let userId = try await currentUserId()
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        
+        struct GroupInsertPayload: Encodable {
+            let name: String
+            let created_by: UUID
+        }
+        
+        let inserted: Group = try await SupabaseManager.client
+            .from("groups")
+            .insert(GroupInsertPayload(name: trimmedName, created_by: userId))
+            .select()
+            .single()
+            .execute()
+            .value
+        
+        return inserted
+    }
+    
+    // MARK: 2. Join a Group by Join Code
+    /// Calls the secure database RPC `join_group_by_code(code_input)`
+    static func joinGroupByCode(_ code: String) async throws -> UUID {
+        _ = try await currentUserId()
+        let trimmedCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        
+        let groupId: UUID = try await SupabaseManager.client
+            .rpc("join_group_by_code", params: ["code_input": trimmedCode])
+            .execute()
+            .value
+        
+        return groupId
+    }
+    
+    // MARK: 3. Fetch Groups Current User Belongs To
+    static func fetchMyGroups() async throws -> [Group] {
+        let userId = try await currentUserId()
+        
+        // 1. Fetch group IDs where user is a member
+        let memberships: [GroupMember] = try await SupabaseManager.client
+            .from("group_members")
+            .select()
+            .eq("user_id", value: userId)
+            .execute()
+            .value
+        
+        guard !memberships.isEmpty else {
+            return []
+        }
+        
+        let groupIds = memberships.map(\.groupId)
+        
+        // 2. Fetch the corresponding groups
+        let groups: [Group] = try await SupabaseManager.client
+            .from("groups")
+            .select()
+            .in("id", values: groupIds)
+            .order("created_at", ascending: false)
+            .execute()
+            .value
+        
+        return groups
+    }
+    
+    // MARK: 4. Fetch Members of a Group
+    static func fetchGroupMembers(groupId: UUID) async throws -> [GroupMember] {
+        let members: [GroupMember] = try await SupabaseManager.client
+            .from("group_members")
+            .select()
+            .eq("group_id", value: groupId)
+            .order("joined_at", ascending: true)
+            .execute()
+            .value
+        return members
+    }
+    
+    // MARK: 5. Fetch Group Colleges
+    static func fetchGroupColleges(groupId: UUID) async throws -> [GroupCollege] {
+        let colleges: [GroupCollege] = try await SupabaseManager.client
+            .from("group_colleges")
+            .select()
+            .eq("group_id", value: groupId)
+            .order("created_at", ascending: false)
+            .execute()
+            .value
+        return colleges
+    }
+    
+    // MARK: 6. Add a College to a Group
+    static func addGroupCollege(
+        groupId: UUID,
+        name: String,
+        appOpenDate: Date? = nil,
+        appDeadline: Date? = nil
+    ) async throws -> GroupCollege {
+        let userId = try await currentUserId()
+        let college = GroupCollege(
+            groupId: groupId,
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            appOpenDate: appOpenDate,
+            appDeadline: appDeadline,
+            addedBy: userId
+        )
+        
+        let inserted: GroupCollege = try await SupabaseManager.client
+            .from("group_colleges")
+            .insert(college)
+            .select()
+            .single()
+            .execute()
+            .value
+        
+        return inserted
+    }
+    
+    // MARK: 7. Update a Group College
+    static func updateGroupCollege(_ college: GroupCollege) async throws -> GroupCollege {
+        guard let id = college.id else {
+            throw GroupsServiceError.missingId
+        }
+        
+        let updated: GroupCollege = try await SupabaseManager.client
+            .from("group_colleges")
+            .update(college)
+            .eq("id", value: id)
+            .select()
+            .single()
+            .execute()
+            .value
+        
+        return updated
+    }
+    
+    // MARK: 8. Delete a Group College
+    static func deleteGroupCollege(id: UUID) async throws {
+        try await SupabaseManager.client
+            .from("group_colleges")
+            .delete()
+            .eq("id", value: id)
+            .execute()
+    }
+    
+    // MARK: 9. Fetch Group College Progress for a College
+    /// Fetches all members' progress/interest entries for a given group college.
+    static func fetchProgressForCollege(groupCollegeId: UUID) async throws -> [GroupCollegeProgress] {
+        let progress: [GroupCollegeProgress] = try await SupabaseManager.client
+            .from("group_college_progress")
+            .select()
+            .eq("group_college_id", value: groupCollegeId)
+            .execute()
+            .value
+        return progress
+    }
+    
+    /// Fetches all group college progress entries for multiple group colleges.
+    static func fetchProgressForColleges(collegeIds: [UUID]) async throws -> [GroupCollegeProgress] {
+        guard !collegeIds.isEmpty else { return [] }
+        let progress: [GroupCollegeProgress] = try await SupabaseManager.client
+            .from("group_college_progress")
+            .select()
+            .in("group_college_id", values: collegeIds)
+            .execute()
+            .value
+        return progress
+    }
+    
+    // MARK: 10. Save / Update Current User's Own Group College Progress
+    static func saveMyProgress(
+        groupCollegeId: UUID,
+        appStatus: String? = "Not Started",
+        notes: String? = nil,
+        interestLevel: Int? = nil
+    ) async throws -> GroupCollegeProgress {
+        let userId = try await currentUserId()
+        
+        let progress = GroupCollegeProgress(
+            groupCollegeId: groupCollegeId,
+            userId: userId,
+            appStatus: appStatus,
+            notes: notes,
+            interestLevel: interestLevel,
+            updatedAt: Date()
+        )
+        
+        let upserted: GroupCollegeProgress = try await SupabaseManager.client
+            .from("group_college_progress")
+            .upsert(progress)
+            .select()
+            .single()
+            .execute()
+            .value
+        
+        return upserted
+    }
+    
+    // MARK: 11. Delete Current User's Own Group College Progress
+    static func deleteMyProgress(groupCollegeId: UUID) async throws {
+        let userId = try await currentUserId()
+        try await SupabaseManager.client
+            .from("group_college_progress")
+            .delete()
+            .eq("group_college_id", value: groupCollegeId)
+            .eq("user_id", value: userId)
+            .execute()
+    }
+    
+    // MARK: 12. Fetch Group Votes for a College
+    static func fetchVotesForCollege(groupCollegeId: UUID) async throws -> [GroupCollegeVote] {
+        let votes: [GroupCollegeVote] = try await SupabaseManager.client
+            .from("group_college_votes")
+            .select()
+            .eq("group_college_id", value: groupCollegeId)
+            .execute()
+            .value
+        return votes
+    }
+    
+    /// Fetches all votes for multiple group colleges.
+    static func fetchVotesForColleges(collegeIds: [UUID]) async throws -> [GroupCollegeVote] {
+        guard !collegeIds.isEmpty else { return [] }
+        let votes: [GroupCollegeVote] = try await SupabaseManager.client
+            .from("group_college_votes")
+            .select()
+            .in("group_college_id", values: collegeIds)
+            .execute()
+            .value
+        return votes
+    }
+    
+    // MARK: 13. Create / Update Current User's Vote
+    /// Sets user's vote (-1, 0, or 1) on a group college.
+    static func saveMyVote(groupCollegeId: UUID, voteValue: Int) async throws -> GroupCollegeVote {
+        let userId = try await currentUserId()
+        let clampedVote = max(-1, min(1, voteValue))
+        let vote = GroupCollegeVote(
+            groupCollegeId: groupCollegeId,
+            userId: userId,
+            voteValue: clampedVote,
+            createdAt: Date()
+        )
+        
+        let upserted: GroupCollegeVote = try await SupabaseManager.client
+            .from("group_college_votes")
+            .upsert(vote)
+            .select()
+            .single()
+            .execute()
+            .value
+        
+        return upserted
+    }
+    
+    // MARK: 14. Delete Current User's Vote
+    static func deleteMyVote(groupCollegeId: UUID) async throws {
+        let userId = try await currentUserId()
+        try await SupabaseManager.client
+            .from("group_college_votes")
+            .delete()
+            .eq("group_college_id", value: groupCollegeId)
+            .eq("user_id", value: userId)
+            .execute()
+    }
+}
+
 // MARK: - Connections View
 
 struct ConnectionsView: View {

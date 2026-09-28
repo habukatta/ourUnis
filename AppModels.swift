@@ -510,3 +510,254 @@ nonisolated struct Vote: Codable, Hashable, Sendable {
         case voteValue = "vote_value"
     }
 }
+
+// MARK: - Groups Feature Models
+
+nonisolated struct Group: Codable, Identifiable, Hashable, Sendable {
+    var id: UUID?
+    var name: String
+    var joinCode: String
+    var createdBy: UUID
+    var createdAt: Date?
+    
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case joinCode = "join_code"
+        case createdBy = "created_by"
+        case createdAt = "created_at"
+    }
+    
+    init(
+        id: UUID? = nil,
+        name: String,
+        joinCode: String = "",
+        createdBy: UUID,
+        createdAt: Date? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.joinCode = joinCode
+        self.createdBy = createdBy
+        self.createdAt = createdAt
+    }
+}
+
+nonisolated struct GroupMember: Codable, Identifiable, Hashable, Sendable {
+    var id: String { "\(groupId)-\(userId)" }
+    var groupId: UUID
+    var userId: UUID
+    var role: String
+    var joinedAt: Date?
+    
+    enum CodingKeys: String, CodingKey {
+        case groupId = "group_id"
+        case userId = "user_id"
+        case role
+        case joinedAt = "joined_at"
+    }
+    
+    init(
+        groupId: UUID,
+        userId: UUID,
+        role: String = "member",
+        joinedAt: Date? = nil
+    ) {
+        self.groupId = groupId
+        self.userId = userId
+        self.role = role
+        self.joinedAt = joinedAt
+    }
+}
+
+nonisolated struct GroupCollege: Codable, Identifiable, Hashable, Sendable {
+    var id: UUID?
+    var groupId: UUID
+    var name: String
+    var appOpenDate: Date?
+    var appDeadline: Date?
+    var addedBy: UUID
+    var createdAt: Date?
+    
+    enum CodingKeys: String, CodingKey {
+        case id
+        case groupId = "group_id"
+        case name
+        case appOpenDate = "app_open_date"
+        case appDeadline = "app_deadline"
+        case addedBy = "added_by"
+        case createdAt = "created_at"
+    }
+    
+    init(
+        id: UUID? = nil,
+        groupId: UUID,
+        name: String,
+        appOpenDate: Date? = nil,
+        appDeadline: Date? = nil,
+        addedBy: UUID,
+        createdAt: Date? = nil
+    ) {
+        self.id = id
+        self.groupId = groupId
+        self.name = name
+        self.appOpenDate = appOpenDate
+        self.appDeadline = appDeadline
+        self.addedBy = addedBy
+        self.createdAt = createdAt
+    }
+    
+    private static let iso8601WithFractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    
+    private static let iso8601Standard: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+    
+    private static let dateOnlyFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter
+    }()
+    
+    private static func parseDate(from string: String) -> Date? {
+        if let date = dateOnlyFormatter.date(from: string) { return date }
+        if let date = iso8601WithFractional.date(from: string) { return date }
+        if let date = iso8601Standard.date(from: string) { return date }
+        return nil
+    }
+    
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id)
+        self.groupId = try container.decode(UUID.self, forKey: .groupId)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.addedBy = try container.decode(UUID.self, forKey: .addedBy)
+        
+        if let date = try? container.decodeIfPresent(Date.self, forKey: .appOpenDate) {
+            self.appOpenDate = date
+        } else if let dateStr = try? container.decodeIfPresent(String.self, forKey: .appOpenDate) {
+            self.appOpenDate = Self.parseDate(from: dateStr)
+        } else if let timestamp = try? container.decodeIfPresent(Double.self, forKey: .appOpenDate) {
+            self.appOpenDate = Date(timeIntervalSince1970: timestamp)
+        } else {
+            self.appOpenDate = nil
+        }
+        
+        if let date = try? container.decodeIfPresent(Date.self, forKey: .appDeadline) {
+            self.appDeadline = date
+        } else if let dateStr = try? container.decodeIfPresent(String.self, forKey: .appDeadline) {
+            self.appDeadline = Self.parseDate(from: dateStr)
+        } else if let timestamp = try? container.decodeIfPresent(Double.self, forKey: .appDeadline) {
+            self.appDeadline = Date(timeIntervalSince1970: timestamp)
+        } else {
+            self.appDeadline = nil
+        }
+        
+        if let date = try? container.decodeIfPresent(Date.self, forKey: .createdAt) {
+            self.createdAt = date
+        } else if let dateStr = try? container.decodeIfPresent(String.self, forKey: .createdAt) {
+            self.createdAt = Self.parseDate(from: dateStr)
+        } else if let timestamp = try? container.decodeIfPresent(Double.self, forKey: .createdAt) {
+            self.createdAt = Date(timeIntervalSince1970: timestamp)
+        } else {
+            self.createdAt = nil
+        }
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(id, forKey: .id)
+        try container.encode(groupId, forKey: .groupId)
+        try container.encode(name, forKey: .name)
+        try container.encode(addedBy, forKey: .addedBy)
+        
+        if let appOpenDate = appOpenDate {
+            let str = Self.dateOnlyFormatter.string(from: appOpenDate)
+            try container.encode(str, forKey: .appOpenDate)
+        } else {
+            try container.encodeNil(forKey: .appOpenDate)
+        }
+        
+        if let appDeadline = appDeadline {
+            let str = Self.dateOnlyFormatter.string(from: appDeadline)
+            try container.encode(str, forKey: .appDeadline)
+        } else {
+            try container.encodeNil(forKey: .appDeadline)
+        }
+        
+        if let createdAt = createdAt {
+            let str = Self.iso8601Standard.string(from: createdAt)
+            try container.encode(str, forKey: .createdAt)
+        }
+    }
+}
+
+nonisolated struct GroupCollegeProgress: Codable, Identifiable, Hashable, Sendable {
+    var id: String { "\(groupCollegeId)-\(userId)" }
+    var groupCollegeId: UUID
+    var userId: UUID
+    var appStatus: String?
+    var notes: String?
+    var interestLevel: Int?
+    var updatedAt: Date?
+    
+    enum CodingKeys: String, CodingKey {
+        case groupCollegeId = "group_college_id"
+        case userId = "user_id"
+        case appStatus = "app_status"
+        case notes
+        case interestLevel = "interest_level"
+        case updatedAt = "updated_at"
+    }
+    
+    init(
+        groupCollegeId: UUID,
+        userId: UUID,
+        appStatus: String? = "Not Started",
+        notes: String? = nil,
+        interestLevel: Int? = nil,
+        updatedAt: Date? = nil
+    ) {
+        self.groupCollegeId = groupCollegeId
+        self.userId = userId
+        self.appStatus = appStatus
+        self.notes = notes
+        self.interestLevel = interestLevel
+        self.updatedAt = updatedAt
+    }
+}
+
+nonisolated struct GroupCollegeVote: Codable, Identifiable, Hashable, Sendable {
+    var id: String { "\(groupCollegeId)-\(userId)" }
+    var groupCollegeId: UUID
+    var userId: UUID
+    var voteValue: Int
+    var createdAt: Date?
+    
+    enum CodingKeys: String, CodingKey {
+        case groupCollegeId = "group_college_id"
+        case userId = "user_id"
+        case voteValue = "vote_value"
+        case createdAt = "created_at"
+    }
+    
+    init(
+        groupCollegeId: UUID,
+        userId: UUID,
+        voteValue: Int,
+        createdAt: Date? = nil
+    ) {
+        self.groupCollegeId = groupCollegeId
+        self.userId = userId
+        self.voteValue = voteValue
+        self.createdAt = createdAt
+    }
+}
