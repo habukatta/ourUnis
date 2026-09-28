@@ -376,7 +376,7 @@ enum GroupsService {
         
         let upserted: GroupCollegeProgress = try await SupabaseManager.client
             .from("group_college_progress")
-            .upsert(progress)
+            .upsert(progress, onConflict: "group_college_id,user_id")
             .select()
             .single()
             .execute()
@@ -433,7 +433,7 @@ enum GroupsService {
         
         let upserted: GroupCollegeVote = try await SupabaseManager.client
             .from("group_college_votes")
-            .upsert(vote)
+            .upsert(vote, onConflict: "group_college_id,user_id")
             .select()
             .single()
             .execute()
