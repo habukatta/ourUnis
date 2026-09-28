@@ -228,3 +228,284 @@ CREATE POLICY "Connection members can view partner votes" ON votes
         AND (c.user1_id = auth.uid() OR c.user2_id = auth.uid())
     )
   );
+
+-- ============================================================================
+-- GROUPS FEATURE
+-- ============================================================================
+
+-- Groups table
+CREATE TABLE groups (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  name TEXT NOT NULL,
+  join_code TEXT UNIQUE NOT NULL DEFAULT substring(md5(random()::text) from 1 for 8),
+  created_by UUID REFERENCES profiles(id) NOT NULL DEFAULT auth.uid(),
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+ALTER TABLE groups ENABLE ROW LEVEL SECURITY;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_join_code_lower
+  ON groups (lower(join_code));
+
+-- Group Members table
+CREATE TABLE group_members (
+  group_id UUID REFERENCES groups(id) ON DELETE CASCADE NOT NULL,
+  user_id UUID REFERENCES profiles(id) ON DELETE CASCADE NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'admin', 'member')),
+  joined_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  PRIMARY KEY (group_id, user_id)
+);
+ALTER TABLE group_members ENABLE ROW LEVEL SECURITY;
+
+-- Helper security definer function to break recursion in group membership checks
+CREATE OR REPLACE FUNCTION public.is_group_member(_group_id UUID, _user_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+STABLE
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.group_members
+    WHERE group_id = _group_id AND user_id = _user_id
+  );
+$$;
+
+GRANT EXECUTE ON FUNCTION public.is_group_member(UUID, UUID) TO anon, authenticated;
+
+-- RLS for Groups
+-- Members can view their groups
+CREATE POLICY "Group members can view groups" ON groups
+  FOR SELECT USING (
+    public.is_group_member(id, auth.uid()) OR created_by = auth.uid()
+  );
+
+-- Authenticated users can create groups
+CREATE POLICY "Authenticated users can create groups" ON groups
+  FOR INSERT WITH CHECK (
+    auth.uid() = created_by
+  );
+
+-- Group creators/members can update group details
+CREATE POLICY "Group creators or members can update group" ON groups
+  FOR UPDATE USING (
+    created_by = auth.uid() OR public.is_group_member(id, auth.uid())
+  );
+
+-- Group creators can delete group
+CREATE POLICY "Group creators can delete group" ON groups
+  FOR DELETE USING (
+    created_by = auth.uid()
+  );
+
+-- Trigger to automatically add group creator as owner in group_members upon group creation
+CREATE OR REPLACE FUNCTION public.handle_new_group()
+RETURNS trigger AS $$
+BEGIN
+  INSERT INTO public.group_members (group_id, user_id, role)
+  VALUES (new.id, new.created_by, 'owner')
+  ON CONFLICT (group_id, user_id) DO NOTHING;
+  RETURN new;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
+CREATE OR REPLACE TRIGGER on_group_created
+  AFTER INSERT ON public.groups
+  FOR EACH ROW EXECUTE PROCEDURE public.handle_new_group();
+
+-- RLS for Group Members
+-- Members can view other members of their groups
+CREATE POLICY "Group members can view group membership" ON group_members
+  FOR SELECT USING (
+    public.is_group_member(group_id, auth.uid()) OR user_id = auth.uid()
+  );
+
+-- Only the group creator can directly insert their own initial membership for their group.
+-- Normal users must join via the secure join_group_by_code() SECURITY DEFINER function.
+CREATE POLICY "Group creator can add own initial membership" ON group_members
+  FOR INSERT WITH CHECK (
+    auth.uid() = user_id
+    AND EXISTS (
+      SELECT 1 FROM groups g
+      WHERE g.id = group_members.group_id AND g.created_by = auth.uid()
+    )
+  );
+
+-- Users can leave a group (delete their own membership) or creator can remove members
+CREATE POLICY "Users can remove membership" ON group_members
+  FOR DELETE USING (
+    auth.uid() = user_id
+    OR EXISTS (
+      SELECT 1 FROM groups g
+      WHERE g.id = group_members.group_id AND g.created_by = auth.uid()
+    )
+  );
+
+-- Group Colleges table
+CREATE TABLE group_colleges (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  group_id UUID REFERENCES groups(id) ON DELETE CASCADE NOT NULL,
+  name TEXT NOT NULL,
+  app_open_date DATE,
+  app_deadline DATE,
+  added_by UUID REFERENCES profiles(id) NOT NULL DEFAULT auth.uid(),
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+ALTER TABLE group_colleges ENABLE ROW LEVEL SECURITY;
+
+CREATE INDEX IF NOT EXISTS idx_group_colleges_group_id ON group_colleges (group_id);
+
+-- RLS for Group Colleges
+-- Members can view group colleges
+CREATE POLICY "Group members can view group colleges" ON group_colleges
+  FOR SELECT USING (
+    public.is_group_member(group_id, auth.uid())
+  );
+
+-- Group members can add colleges to the group
+CREATE POLICY "Group members can insert group colleges" ON group_colleges
+  FOR INSERT WITH CHECK (
+    public.is_group_member(group_id, auth.uid()) AND auth.uid() = added_by
+  );
+
+-- Group members can update colleges in their group
+CREATE POLICY "Group members can update group colleges" ON group_colleges
+  FOR UPDATE USING (
+    public.is_group_member(group_id, auth.uid())
+  );
+
+-- College creator or group owner can remove colleges
+CREATE POLICY "Group members can delete group colleges" ON group_colleges
+  FOR DELETE USING (
+    added_by = auth.uid()
+    OR EXISTS (
+      SELECT 1 FROM groups g
+      WHERE g.id = group_colleges.group_id AND g.created_by = auth.uid()
+    )
+  );
+
+-- Group College Progress table (per user, per group college)
+CREATE TABLE group_college_progress (
+  group_college_id UUID REFERENCES group_colleges(id) ON DELETE CASCADE NOT NULL,
+  user_id UUID REFERENCES profiles(id) ON DELETE CASCADE NOT NULL DEFAULT auth.uid(),
+  app_status TEXT DEFAULT 'Not Started',
+  notes TEXT,
+  interest_level INTEGER CHECK (interest_level IS NULL OR interest_level IN (0, 1, 2)),
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  PRIMARY KEY (group_college_id, user_id)
+);
+ALTER TABLE group_college_progress ENABLE ROW LEVEL SECURITY;
+
+CREATE INDEX IF NOT EXISTS idx_group_college_progress_user ON group_college_progress (user_id);
+
+-- RLS for Group College Progress
+-- Members of the group can view all members' progress/interest in that group college
+CREATE POLICY "Group members can view progress in group colleges" ON group_college_progress
+  FOR SELECT USING (
+    EXISTS (
+      SELECT 1 FROM group_colleges gc
+      WHERE gc.id = group_college_progress.group_college_id
+        AND public.is_group_member(gc.group_id, auth.uid())
+    )
+  );
+
+-- Members can manage their own progress records
+CREATE POLICY "Users can insert their own group college progress" ON group_college_progress
+  FOR INSERT WITH CHECK (
+    auth.uid() = user_id
+    AND EXISTS (
+      SELECT 1 FROM group_colleges gc
+      WHERE gc.id = group_college_progress.group_college_id
+        AND public.is_group_member(gc.group_id, auth.uid())
+    )
+  );
+
+CREATE POLICY "Users can update their own group college progress" ON group_college_progress
+  FOR UPDATE USING (
+    auth.uid() = user_id
+  );
+
+CREATE POLICY "Users can delete their own group college progress" ON group_college_progress
+  FOR DELETE USING (
+    auth.uid() = user_id
+  );
+
+-- Group College Votes table (clean group-specific structure)
+CREATE TABLE group_college_votes (
+  group_college_id UUID REFERENCES group_colleges(id) ON DELETE CASCADE NOT NULL,
+  user_id UUID REFERENCES profiles(id) ON DELETE CASCADE NOT NULL DEFAULT auth.uid(),
+  vote_value INT NOT NULL CHECK (vote_value IN (-1, 0, 1)),
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  PRIMARY KEY (group_college_id, user_id)
+);
+ALTER TABLE group_college_votes ENABLE ROW LEVEL SECURITY;
+
+CREATE INDEX IF NOT EXISTS idx_group_college_votes_college ON group_college_votes (group_college_id);
+
+-- RLS for Group College Votes
+-- Members can view all votes on group colleges in their groups
+CREATE POLICY "Group members can view votes in group colleges" ON group_college_votes
+  FOR SELECT USING (
+    EXISTS (
+      SELECT 1 FROM group_colleges gc
+      WHERE gc.id = group_college_votes.group_college_id
+        AND public.is_group_member(gc.group_id, auth.uid())
+    )
+  );
+
+-- Users can manage their own vote
+CREATE POLICY "Users can insert their own group college vote" ON group_college_votes
+  FOR INSERT WITH CHECK (
+    auth.uid() = user_id
+    AND EXISTS (
+      SELECT 1 FROM group_colleges gc
+      WHERE gc.id = group_college_votes.group_college_id
+        AND public.is_group_member(gc.group_id, auth.uid())
+    )
+  );
+
+CREATE POLICY "Users can update their own group college vote" ON group_college_votes
+  FOR UPDATE USING (
+    auth.uid() = user_id
+  );
+
+CREATE POLICY "Users can delete their own group college vote" ON group_college_votes
+  FOR DELETE USING (
+    auth.uid() = user_id
+  );
+
+-- Secure RPC function to join a group using join code
+-- This safely allows an authenticated user to lookup and join by code without granting blanket SELECT access on all groups
+CREATE OR REPLACE FUNCTION public.join_group_by_code(code_input TEXT)
+RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  target_group_id UUID;
+  caller_id UUID;
+BEGIN
+  caller_id := auth.uid();
+  IF caller_id IS NULL THEN
+    RAISE EXCEPTION 'Not authenticated';
+  END IF;
+
+  SELECT id INTO target_group_id
+  FROM public.groups
+  WHERE lower(trim(join_code)) = lower(trim(code_input))
+  LIMIT 1;
+
+  IF target_group_id IS NULL THEN
+    RAISE EXCEPTION 'Group with code % not found', code_input;
+  END IF;
+
+  -- Insert membership (idempotent if already a member)
+  INSERT INTO public.group_members (group_id, user_id, role)
+  VALUES (target_group_id, caller_id, 'member')
+  ON CONFLICT (group_id, user_id) DO NOTHING;
+
+  RETURN target_group_id;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.join_group_by_code(TEXT) TO authenticated;
