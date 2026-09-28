@@ -266,6 +266,21 @@ enum GroupsService {
         return members
     }
     
+    /// Fetches profiles for members of a group to identify them cleanly.
+    static func fetchGroupMemberProfiles(groupId: UUID) async throws -> [Profile] {
+        let members = try await fetchGroupMembers(groupId: groupId)
+        let userIds = members.map(\.userId)
+        guard !userIds.isEmpty else { return [] }
+        
+        let profiles: [Profile] = try await SupabaseManager.client
+            .from("profiles")
+            .select()
+            .in("id", values: userIds)
+            .execute()
+            .value
+        return profiles
+    }
+    
     // MARK: 5. Fetch Group Colleges
     static func fetchGroupColleges(groupId: UUID) async throws -> [GroupCollege] {
         let colleges: [GroupCollege] = try await SupabaseManager.client
@@ -1179,13 +1194,27 @@ struct GroupDetailView: View {
     var userRole: String = "Member"
     
     @State private var groupColleges: [GroupCollege] = []
+    @State private var progressList: [GroupCollegeProgress] = []
+    @State private var votesList: [GroupCollegeVote] = []
+    @State private var groupMembers: [GroupMember] = []
+    @State private var memberProfiles: [Profile] = []
     @State private var myColleges: [PrivateCollege] = []
+    
     @State private var showingAddCollegeSheet = false
+    @State private var editingCollegeForProgress: GroupCollege?
+    @State private var viewingCollegeForGroupProgress: GroupCollege?
     @State private var collegeToDelete: GroupCollege?
     @State private var showingDeleteConfirm = false
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var copiedCode = false
+    
+    var myId: UUID? {
+        if let id = AuthViewModel.shared.currentProfile?.id {
+            return id
+        }
+        return SupabaseManager.client.auth.currentUser?.id
+    }
     
     var body: some View {
         VStack(spacing: 0) {
@@ -1297,6 +1326,22 @@ struct GroupDetailView: View {
                     ForEach(groupColleges) { college in
                         GroupCollegeCardView(
                             college: college,
+                            myProgress: getMyProgress(for: college),
+                            allProgressForCollege: getAllProgress(for: college),
+                            votesForCollege: getVotes(for: college),
+                            myVoteValue: getMyVoteValue(for: college),
+                            onSelectMyInterest: { col, level in
+                                Task { await setMyInterest(for: col, interestLevel: level) }
+                            },
+                            onEditMyProgress: { col in
+                                editingCollegeForProgress = col
+                            },
+                            onViewGroupInterest: { col in
+                                viewingCollegeForGroupProgress = col
+                            },
+                            onVote: { col, requestedVote in
+                                Task { await handleVote(for: col, targetVote: requestedVote) }
+                            },
                             onDelete: { col in
                                 collegeToDelete = col
                                 showingDeleteConfirm = true
@@ -1320,7 +1365,7 @@ struct GroupDetailView: View {
             }
             ToolbarItem(placement: .automatic) {
                 Button {
-                    Task { await fetchGroupColleges() }
+                    Task { await fetchAllGroupData() }
                 } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
@@ -1328,7 +1373,7 @@ struct GroupDetailView: View {
             }
         }
         .task {
-            await fetchGroupColleges()
+            await fetchAllGroupData()
             await fetchMyPrivateColleges()
         }
         .sheet(isPresented: $showingAddCollegeSheet) {
@@ -1338,6 +1383,24 @@ struct GroupDetailView: View {
                 onAdd: { name, openDate, deadline in
                     try await addGroupCollege(name: name, openDate: openDate, deadline: deadline)
                 }
+            )
+        }
+        .sheet(item: $editingCollegeForProgress) { col in
+            let prog = getMyProgress(for: col)
+            EditGroupProgressSheet(
+                collegeName: col.name,
+                initialStatus: prog?.appStatus ?? "Not Started",
+                initialNotes: prog?.notes ?? ""
+            ) { newStatus, newNotes in
+                try await saveMyProgress(for: col, status: newStatus, notes: newNotes)
+            }
+        }
+        .sheet(item: $viewingCollegeForGroupProgress) { col in
+            ViewGroupInterestProgressSheet(
+                collegeName: col.name,
+                members: groupMembers,
+                profiles: memberProfiles,
+                progressList: getAllProgress(for: col)
             )
         }
         .confirmationDialog(
@@ -1358,19 +1421,36 @@ struct GroupDetailView: View {
     
     // MARK: - Data Operations
     
-    private func fetchGroupColleges() async {
+    private func fetchAllGroupData() async {
         guard let gid = group.id else { return }
         isLoading = true
         errorMessage = nil
         do {
-            let fetched = try await GroupsService.fetchGroupColleges(groupId: gid)
+            // 1. Colleges
+            let fetchedColleges = try await GroupsService.fetchGroupColleges(groupId: gid)
+            let collegeIds = fetchedColleges.compactMap(\.id)
+            
+            // 2. Members & Profiles
+            let fetchedMembers = try await GroupsService.fetchGroupMembers(groupId: gid)
+            let fetchedProfiles = (try? await GroupsService.fetchGroupMemberProfiles(groupId: gid)) ?? []
+            
+            // 3. Progress for all group colleges
+            let fetchedProgress = try await GroupsService.fetchProgressForColleges(collegeIds: collegeIds)
+            
+            // 4. Votes for all group colleges
+            let fetchedVotes = try await GroupsService.fetchVotesForColleges(collegeIds: collegeIds)
+            
             await MainActor.run {
-                self.groupColleges = fetched
+                self.groupColleges = fetchedColleges
+                self.groupMembers = fetchedMembers
+                self.memberProfiles = fetchedProfiles
+                self.progressList = fetchedProgress
+                self.votesList = fetchedVotes
                 self.isLoading = false
             }
         } catch {
             await MainActor.run {
-                self.errorMessage = "Failed to load group colleges: \(error.localizedDescription)"
+                self.errorMessage = "Failed to load group data: \(error.localizedDescription)"
                 self.isLoading = false
             }
         }
@@ -1414,11 +1494,110 @@ struct GroupDetailView: View {
             await MainActor.run {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     self.groupColleges.removeAll(where: { $0.id == id })
+                    self.progressList.removeAll(where: { $0.groupCollegeId == id })
+                    self.votesList.removeAll(where: { $0.groupCollegeId == id })
                 }
             }
         } catch {
             await MainActor.run {
                 self.errorMessage = "Failed to remove college: \(error.localizedDescription)"
+            }
+        }
+    }
+    
+    private func getMyProgress(for college: GroupCollege) -> GroupCollegeProgress? {
+        guard let cid = college.id, let uid = myId else { return nil }
+        return progressList.first(where: { $0.groupCollegeId == cid && $0.userId == uid })
+    }
+    
+    private func getAllProgress(for college: GroupCollege) -> [GroupCollegeProgress] {
+        guard let cid = college.id else { return [] }
+        return progressList.filter { $0.groupCollegeId == cid }
+    }
+    
+    private func getVotes(for college: GroupCollege) -> [GroupCollegeVote] {
+        guard let cid = college.id else { return [] }
+        return votesList.filter { $0.groupCollegeId == cid }
+    }
+    
+    private func getMyVoteValue(for college: GroupCollege) -> Int? {
+        guard let cid = college.id, let uid = myId else { return nil }
+        return votesList.first(where: { $0.groupCollegeId == cid && $0.userId == uid })?.voteValue
+    }
+    
+    private func setMyInterest(for college: GroupCollege, interestLevel: Int) async {
+        guard let cid = college.id else { return }
+        let currentProg = getMyProgress(for: college)
+        
+        let newLevel: Int? = (currentProg?.interestLevel == interestLevel) ? nil : interestLevel
+        let status = currentProg?.appStatus ?? "Not Started"
+        let notes = currentProg?.notes
+        
+        do {
+            let updated = try await GroupsService.saveMyProgress(
+                groupCollegeId: cid,
+                appStatus: status,
+                notes: notes,
+                interestLevel: newLevel
+            )
+            await MainActor.run {
+                if let idx = self.progressList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == updated.userId }) {
+                    self.progressList[idx] = updated
+                } else {
+                    self.progressList.append(updated)
+                }
+            }
+        } catch {
+            await MainActor.run {
+                self.errorMessage = "Failed to update interest: \(error.localizedDescription)"
+            }
+        }
+    }
+    
+    private func saveMyProgress(for college: GroupCollege, status: String, notes: String?) async throws {
+        guard let cid = college.id else { return }
+        let currentProg = getMyProgress(for: college)
+        
+        let updated = try await GroupsService.saveMyProgress(
+            groupCollegeId: cid,
+            appStatus: status,
+            notes: notes,
+            interestLevel: currentProg?.interestLevel
+        )
+        await MainActor.run {
+            if let idx = self.progressList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == updated.userId }) {
+                self.progressList[idx] = updated
+            } else {
+                self.progressList.append(updated)
+            }
+        }
+    }
+    
+    private func handleVote(for college: GroupCollege, targetVote: Int) async {
+        guard let cid = college.id, let uid = myId else { return }
+        let currentVote = getMyVoteValue(for: college)
+        
+        do {
+            if currentVote == targetVote {
+                // Tapping active vote toggles it off / resets it
+                try await GroupsService.deleteMyVote(groupCollegeId: cid)
+                await MainActor.run {
+                    self.votesList.removeAll(where: { $0.groupCollegeId == cid && $0.userId == uid })
+                }
+            } else {
+                // Upsert new vote value (1 or -1)
+                let upserted = try await GroupsService.saveMyVote(groupCollegeId: cid, voteValue: targetVote)
+                await MainActor.run {
+                    if let idx = self.votesList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == uid }) {
+                        self.votesList[idx] = upserted
+                    } else {
+                        self.votesList.append(upserted)
+                    }
+                }
+            }
+        } catch {
+            await MainActor.run {
+                self.errorMessage = "Failed to update vote: \(error.localizedDescription)"
             }
         }
     }
@@ -1428,11 +1607,46 @@ struct GroupDetailView: View {
 
 struct GroupCollegeCardView: View {
     let college: GroupCollege
+    let myProgress: GroupCollegeProgress?
+    let allProgressForCollege: [GroupCollegeProgress]
+    let votesForCollege: [GroupCollegeVote]
+    let myVoteValue: Int?
+    
+    var onSelectMyInterest: (GroupCollege, Int) -> Void
+    var onEditMyProgress: (GroupCollege) -> Void
+    var onViewGroupInterest: (GroupCollege) -> Void
+    var onVote: (GroupCollege, Int) -> Void
     var onDelete: (GroupCollege) -> Void
+    
+    // Upvote and Downvote calculation
+    var upvoteCount: Int {
+        votesForCollege.filter { $0.voteValue == 1 }.count
+    }
+    
+    var downvoteCount: Int {
+        votesForCollege.filter { $0.voteValue == -1 }.count
+    }
+    
+    // Group Interest Counts calculated from group_college_progress
+    var interestedCount: Int {
+        allProgressForCollege.filter { $0.interestLevel == 2 }.count
+    }
+    
+    var maybeCount: Int {
+        allProgressForCollege.filter { $0.interestLevel == 1 }.count
+    }
+    
+    var notInterestedCount: Int {
+        allProgressForCollege.filter { $0.interestLevel == 0 }.count
+    }
+    
+    var hasAnyInterest: Bool {
+        (interestedCount + maybeCount + notInterestedCount) > 0
+    }
     
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // TOP ROW: College Name & Shared Dates & Delete button
+            // TOP ROW: College Name & Shared Dates & Votes & Delete button
             HStack(alignment: .center, spacing: 18) {
                 // College Name
                 Text(college.name)
@@ -1494,6 +1708,59 @@ struct GroupCollegeCardView: View {
                 
                 Spacer()
                 
+                // Compact Upvotes / Downvotes Controls
+                HStack(spacing: 4) {
+                    // Upvote Button
+                    Button {
+                        onVote(college, 1)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: myVoteValue == 1 ? "arrow.up.circle.fill" : "arrow.up.circle")
+                                .font(.system(size: 13, weight: myVoteValue == 1 ? .bold : .medium))
+                            Text("\(upvoteCount)")
+                                .font(.system(size: 11, weight: myVoteValue == 1 ? .bold : .medium))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(myVoteValue == 1 ? Color.blue.opacity(0.18) : Color.clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(myVoteValue == 1 ? Color.blue.opacity(0.7) : Color.secondary.opacity(0.2), lineWidth: 1)
+                        )
+                        .foregroundColor(myVoteValue == 1 ? .blue : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(myVoteValue == 1 ? "Remove upvote" : "Upvote this college")
+                    
+                    // Downvote Button
+                    Button {
+                        onVote(college, -1)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: myVoteValue == -1 ? "arrow.down.circle.fill" : "arrow.down.circle")
+                                .font(.system(size: 13, weight: myVoteValue == -1 ? .bold : .medium))
+                            Text("\(downvoteCount)")
+                                .font(.system(size: 11, weight: myVoteValue == -1 ? .bold : .medium))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(myVoteValue == -1 ? Color.red.opacity(0.18) : Color.clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(myVoteValue == -1 ? Color.red.opacity(0.7) : Color.secondary.opacity(0.2), lineWidth: 1)
+                        )
+                        .foregroundColor(myVoteValue == -1 ? .red : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(myVoteValue == -1 ? "Remove downvote" : "Downvote this college")
+                }
+                
                 // Remove Button
                 Button {
                     onDelete(college)
@@ -1509,7 +1776,7 @@ struct GroupCollegeCardView: View {
             Divider()
                 .opacity(0.3)
             
-            // BOTTOM ROW: Personal Progress & Personal Interest (Matching SharedCollegeCardView)
+            // BOTTOM ROW: Personal Progress & Group Interest / Progress
             HStack(alignment: .top, spacing: 20) {
                 // YOU Section (Status, Notes, Interactive Interest Selector)
                 VStack(alignment: .leading, spacing: 6) {
@@ -1519,10 +1786,10 @@ struct GroupCollegeCardView: View {
                             .fontWeight(.bold)
                             .foregroundColor(.primary)
                         
-                        ProgressBadge(status: "Not Started")
+                        ProgressBadge(status: myProgress?.appStatus ?? "Not Started")
                         
                         Button {
-                            // Placeholder for Phase 2B progress editing
+                            onEditMyProgress(college)
                         } label: {
                             HStack(spacing: 3) {
                                 Image(systemName: "pencil")
@@ -1539,9 +1806,16 @@ struct GroupCollegeCardView: View {
                         .help("Update your status and notes")
                     }
                     
-                    Text("No notes added")
-                        .font(.caption)
-                        .foregroundColor(.secondary.opacity(0.6))
+                    if let notes = myProgress?.notes, !notes.isEmpty {
+                        Text("Notes: \(notes)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(2)
+                    } else {
+                        Text("No notes added")
+                            .font(.caption)
+                            .foregroundColor(.secondary.opacity(0.6))
+                    }
                     
                     // You: Personal Interest Selector (Interactive)
                     HStack(spacing: 6) {
@@ -1551,10 +1825,10 @@ struct GroupCollegeCardView: View {
                             .foregroundColor(.secondary)
                         
                         PersonalInterestSelectorView(
-                            interestLevel: nil,
+                            interestLevel: myProgress?.interestLevel,
                             isInteractive: true,
-                            onSelect: { _ in
-                                // Placeholder for Phase 2B interest selection
+                            onSelect: { level in
+                                onSelectMyInterest(college, level)
                             }
                         )
                     }
@@ -1566,7 +1840,7 @@ struct GroupCollegeCardView: View {
                     .frame(height: 58)
                     .opacity(0.3)
                 
-                // GROUP / PEERS Section (Status, Notes, Read-only Interest Display)
+                // GROUP Section (Group Interest Preview & View Group Interest Action)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Text("Group:")
@@ -1574,25 +1848,76 @@ struct GroupCollegeCardView: View {
                             .fontWeight(.bold)
                             .foregroundColor(.primary)
                         
-                        ProgressBadge(status: "Not Started")
+                        Button {
+                            onViewGroupInterest(college)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "person.2")
+                                    .font(.system(size: 9))
+                                Text("View Group Interest & Progress")
+                                    .font(.caption2)
+                                    .fontWeight(.medium)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.accentColor.opacity(0.12))
+                            .foregroundColor(.accentColor)
+                            .cornerRadius(4)
+                        }
+                        .buttonStyle(.plain)
+                        .help("View member breakdown for this college")
                     }
                     
-                    Text("No notes added")
+                    Text("\(allProgressForCollege.count) member\(allProgressForCollege.count == 1 ? "" : "s") tracking")
                         .font(.caption)
-                        .foregroundColor(.secondary.opacity(0.6))
+                        .foregroundColor(.secondary.opacity(0.8))
                     
-                    // Group: Interest Display (Read-Only)
+                    // Group: Interest Preview (Compact Counts using Exact Same FaceIconView icons)
                     HStack(spacing: 6) {
                         Text("Interest:")
                             .font(.caption)
                             .fontWeight(.medium)
                             .foregroundColor(.secondary)
                         
-                        Text("No interest selected yet")
-                            .font(.caption)
-                            .italic()
-                            .foregroundColor(.secondary.opacity(0.7))
-                            .padding(.vertical, 2)
+                        if hasAnyInterest {
+                            HStack(spacing: 8) {
+                                // Green Interested
+                                HStack(spacing: 3) {
+                                    FaceIconView(level: 2, isSelected: true)
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(.green)
+                                    Text("\(interestedCount)")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundColor(.primary)
+                                }
+                                
+                                // Yellow Maybe
+                                HStack(spacing: 3) {
+                                    FaceIconView(level: 1, isSelected: true)
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(.yellow)
+                                    Text("\(maybeCount)")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundColor(.primary)
+                                }
+                                
+                                // Red Not Interested
+                                HStack(spacing: 3) {
+                                    FaceIconView(level: 0, isSelected: true)
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(.red)
+                                    Text("\(notInterestedCount)")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundColor(.primary)
+                                }
+                            }
+                        } else {
+                            Text("No interest selected yet")
+                                .font(.caption)
+                                .italic()
+                                .foregroundColor(.secondary.opacity(0.7))
+                                .padding(.vertical, 2)
+                        }
                     }
                     .padding(.top, 2)
                 }
@@ -1673,6 +1998,246 @@ struct GroupCollegeCardView: View {
             return .green
         } else {
             return .secondary
+        }
+    }
+}
+
+// MARK: - Edit Group Progress Sheet (For Current User on a Group College)
+
+struct EditGroupProgressSheet: View {
+    let collegeName: String
+    let initialStatus: String
+    let initialNotes: String
+    var onSave: (String, String?) async throws -> Void
+    
+    @State private var status: String
+    @State private var notes: String
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+    @Environment(\.dismiss) private var dismiss
+    
+    init(collegeName: String, initialStatus: String, initialNotes: String, onSave: @escaping (String, String?) async throws -> Void) {
+        self.collegeName = collegeName
+        self.initialStatus = initialStatus
+        self.initialNotes = initialNotes
+        self.onSave = onSave
+        _status = State(initialValue: initialStatus)
+        _notes = State(initialValue: initialNotes)
+    }
+    
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .foregroundColor(.red)
+                            .font(.callout)
+                    }
+                }
+                
+                Section {
+                    Text("Updating your personal progress for **\(collegeName)**. Group members will see your status in the group interest breakdown.")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                
+                Section("Your Application Progress") {
+                    Picker("Status", selection: $status) {
+                        ForEach(CollegeProgressStatus.allCases) { s in
+                            Text(s.rawValue).tag(s.rawValue)
+                        }
+                    }
+                }
+                
+                Section("Your Personal Notes") {
+                    TextEditor(text: $notes)
+                        .frame(minHeight: 100)
+                        .font(.body)
+                        .overlay(alignment: .topLeading) {
+                            if notes.isEmpty {
+                                Text("Add personal notes for your reference...")
+                                    .foregroundColor(Color(NSColor.placeholderTextColor))
+                                    .font(.body)
+                                    .padding(.top, 8)
+                                    .padding(.leading, 5)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("My Application Progress")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                    .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        Task { await handleSave() }
+                    }
+                    .disabled(isSaving)
+                }
+            }
+            .overlay {
+                if isSaving {
+                    ProgressView("Saving progress...")
+                        .padding(16)
+                        .background(.ultraThinMaterial)
+                        .cornerRadius(10)
+                }
+            }
+        }
+        .frame(minWidth: 480, minHeight: 400)
+    }
+    
+    private func handleSave() async {
+        isSaving = true
+        errorMessage = nil
+        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try await onSave(status, trimmedNotes.isEmpty ? nil : trimmedNotes)
+            dismiss()
+        } catch {
+            errorMessage = "Failed to update progress: \(error.localizedDescription)"
+            isSaving = false
+        }
+    }
+}
+
+// MARK: - View Group Interest & Progress Sheet (Member Breakdown)
+
+struct ViewGroupInterestProgressSheet: View {
+    let collegeName: String
+    let members: [GroupMember]
+    let profiles: [Profile]
+    let progressList: [GroupCollegeProgress]
+    
+    @Environment(\.dismiss) private var dismiss
+    
+    private func displayName(for userId: UUID) -> String {
+        if let p = profiles.first(where: { $0.id == userId }) {
+            if let user = p.username, !user.trimmingCharacters(in: .whitespaces).isEmpty {
+                return user
+            }
+            if let name = p.displayName, !name.trimmingCharacters(in: .whitespaces).isEmpty, !name.contains("@") {
+                return name
+            }
+            if !p.friendCode.isEmpty {
+                return "Member (\(p.friendCode))"
+            }
+        }
+        return "Member"
+    }
+    
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                // Info header
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle")
+                        .foregroundColor(.accentColor)
+                    Text("Showing application status and interest levels for members of this group.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color(NSColor.controlBackgroundColor))
+                
+                Divider()
+                
+                if members.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "person.2")
+                            .font(.system(size: 36))
+                            .foregroundColor(.secondary)
+                        Text("No members in this group")
+                            .font(.headline)
+                            .foregroundColor(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding()
+                } else {
+                    List {
+                        ForEach(members) { member in
+                            let prog = progressList.first(where: { $0.userId == member.userId })
+                            HStack(alignment: .center, spacing: 12) {
+                                // Member Name & Role
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(displayName(for: member.userId))
+                                            .font(.headline)
+                                            .foregroundColor(.primary)
+                                        
+                                        if member.role == "owner" {
+                                            Text("Owner")
+                                                .font(.caption2)
+                                                .fontWeight(.semibold)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(Color.accentColor.opacity(0.12))
+                                                .foregroundColor(.accentColor)
+                                                .cornerRadius(3)
+                                        }
+                                    }
+                                }
+                                
+                                Spacer()
+                                
+                                // Interest Level
+                                HStack(spacing: 4) {
+                                    if let level = prog?.interestLevel {
+                                        FaceIconView(level: level, isSelected: true)
+                                            .font(.system(size: 13, weight: .bold))
+                                            .foregroundColor(level == 2 ? .green : (level == 1 ? .yellow : .red))
+                                        
+                                        Text(interestTitle(for: level))
+                                            .font(.caption)
+                                            .fontWeight(.medium)
+                                            .foregroundColor(level == 2 ? .green : (level == 1 ? .yellow : .red))
+                                    } else {
+                                        Text("No interest set")
+                                            .font(.caption)
+                                            .italic()
+                                            .foregroundColor(.secondary.opacity(0.7))
+                                    }
+                                }
+                                .frame(minWidth: 120, alignment: .trailing)
+                                
+                                // Application Progress Badge
+                                ProgressBadge(status: prog?.appStatus ?? "Not Started")
+                                    .frame(minWidth: 100, alignment: .trailing)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .navigationTitle("\(collegeName) — Group Members")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .controlSize(.regular)
+                }
+            }
+        }
+        .frame(minWidth: 500, minHeight: 400)
+    }
+    
+    private func interestTitle(for level: Int) -> String {
+        switch level {
+        case 2: return "Interested"
+        case 1: return "Maybe"
+        case 0: return "Not interested"
+        default: return ""
         }
     }
 }
