@@ -2,20 +2,32 @@ import SwiftUI
 import Supabase
 
 struct ContentView: View {
+
     var authVM = AuthViewModel.shared
-    
+
     var body: some View {
-        Group {
+
+        SwiftUI.Group {
+
             if authVM.isAuthenticated {
+
                 MainNavigationView()
+
             } else {
+
                 AuthView()
+
             }
+
         }
         .task {
+
             await authVM.checkSession()
+
         }
+
     }
+
 }
 
 struct MainNavigationView: View {
