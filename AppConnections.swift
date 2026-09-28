@@ -474,10 +474,8 @@ enum GroupsService {
 struct ConnectionsView: View {
     @State private var connections: [Connection] = []
     @State private var friendProfiles: [UUID: Profile] = [:]
-    @State private var friendCode = ""
-    @State private var isConnecting = false
     @State private var isLoading = false
-    @State private var errorMessage: String?
+    @State private var showingAddFriendSheet = false
     
     // Groups state
     @State private var groups: [Group] = []
@@ -545,58 +543,31 @@ struct ConnectionsView: View {
                         .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
                 )
                 
-                // Section 2: Add a Friend
+                // Section 2: Connections
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "person.badge.plus")
-                            .font(.title3)
-                            .foregroundColor(.accentColor)
-                        Text("Add a Friend")
-                            .font(.title3)
-                            .fontWeight(.semibold)
-                    }
-                    
-                    HStack(spacing: 12) {
-                        TextField("Enter Friend Code (e.g. 8a9b2c3d)", text: $friendCode)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.body)
-                        
-                        Button("Connect") {
-                            Task { await addConnection() }
+                    HStack(alignment: .center) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "person.fill")
+                                .font(.title3)
+                                .foregroundColor(.accentColor)
+                            Text("Connections")
+                                .font(.title3)
+                                .fontWeight(.semibold)
                         }
-                        .buttonStyle(.borderedProminent)
+                        
+                        Spacer()
+                        
+                        Button {
+                            showingAddFriendSheet = true
+                        } label: {
+                            Label("Add Friend", systemImage: "plus")
+                        }
+                        .buttonStyle(.bordered)
                         .controlSize(.regular)
-                        .disabled(friendCode.trimmingCharacters(in: .whitespaces).isEmpty || isConnecting)
-                    }
-                    
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .foregroundColor(.red)
-                            .font(.caption)
-                    }
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(12)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
-                )
-                
-                // Section 3: Connections
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "person.fill")
-                            .font(.title3)
-                            .foregroundColor(.accentColor)
-                        Text("Connections")
-                            .font(.title3)
-                            .fontWeight(.semibold)
                     }
                     
                     if connections.isEmpty && !isLoading {
-                        Text("No connections yet. Add a friend using their Friend Code above to start sharing colleges.")
+                        Text("No connections yet. Add a friend using their Friend Code to start sharing colleges.")
                             .foregroundColor(.secondary)
                             .font(.subheadline)
                             .padding(.vertical, 8)
@@ -785,6 +756,11 @@ struct ConnectionsView: View {
             await fetchConnections()
             await fetchGroups()
         }
+        .sheet(isPresented: $showingAddFriendSheet) {
+            AddFriendSheet {
+                await fetchConnections()
+            }
+        }
         .sheet(isPresented: $showingCreateGroupSheet) {
             CreateGroupSheet { newGroup in
                 await MainActor.run {
@@ -897,11 +873,84 @@ struct ConnectionsView: View {
         }
         isLoading = false
     }
+}
+
+// MARK: - Add Friend Sheet
+
+struct AddFriendSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var onConnected: () async -> Void
     
-    private func addConnection() async {
-        isConnecting = true
+    @State private var friendCode = ""
+    @State private var isSubmitting = false
+    @State private var errorMessage: String?
+    
+    var body: some View {
+        VStack(spacing: 20) {
+            HStack {
+                Text("Add Friend")
+                    .font(.title3)
+                    .fontWeight(.semibold)
+                Spacer()
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundColor(.secondary)
+                        .font(.title3)
+                }
+                .buttonStyle(.plain)
+            }
+            
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Enter your friend's 8-character Friend Code to connect and share colleges.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                
+                TextField("Friend Code (e.g. 8a9b2c3d)", text: $friendCode)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.body)
+            }
+            
+            if let errorMessage {
+                Text(errorMessage)
+                    .foregroundColor(.red)
+                    .font(.caption)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            
+            HStack {
+                Button("Cancel") {
+                    dismiss()
+                }
+                .buttonStyle(.bordered)
+                .disabled(isSubmitting)
+                
+                Spacer()
+                
+                Button {
+                    Task { await handleAddFriend() }
+                } label: {
+                    if isSubmitting {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Text("Add Friend")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(friendCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSubmitting)
+            }
+            .padding(.top, 8)
+        }
+        .padding(24)
+        .frame(width: 420)
+    }
+    
+    private func handleAddFriend() async {
+        isSubmitting = true
         errorMessage = nil
-        let trimmedCode = friendCode.trimmingCharacters(in: .whitespaces)
+        let trimmedCode = friendCode.trimmingCharacters(in: .whitespacesAndNewlines)
         
         do {
             let friendProfilesFound: [Profile] = try await SupabaseManager.client
@@ -912,15 +961,19 @@ struct ConnectionsView: View {
                 .value
             
             guard let friend = friendProfilesFound.first else {
-                errorMessage = "Friend not found. Please verify the friend code."
-                isConnecting = false
+                await MainActor.run {
+                    self.errorMessage = "Couldn't add friend. Check the friend code and try again."
+                    self.isSubmitting = false
+                }
                 return
             }
             
             let myId = AuthViewModel.shared.currentProfile?.id
             guard let myId = myId, myId != friend.id else {
-                errorMessage = "You cannot connect with your own friend code."
-                isConnecting = false
+                await MainActor.run {
+                    self.errorMessage = "You cannot connect with your own friend code."
+                    self.isSubmitting = false
+                }
                 return
             }
             
@@ -928,7 +981,7 @@ struct ConnectionsView: View {
             let user2 = myId.uuidString < friend.id.uuidString ? friend.id : myId
             
             let newConn = Connection(user1Id: user1, user2Id: user2)
-            let inserted: Connection = try await SupabaseManager.client
+            let _: Connection = try await SupabaseManager.client
                 .from("connections")
                 .insert(newConn)
                 .select()
@@ -936,15 +989,16 @@ struct ConnectionsView: View {
                 .execute()
                 .value
             
+            await onConnected()
             await MainActor.run {
-                connections.append(inserted)
-                friendProfiles[friend.id] = friend
-                friendCode = ""
-                isConnecting = false
+                self.isSubmitting = false
+                dismiss()
             }
         } catch {
-            errorMessage = error.localizedDescription
-            isConnecting = false
+            await MainActor.run {
+                self.errorMessage = "Couldn't add friend. Check the friend code and try again."
+                self.isSubmitting = false
+            }
         }
     }
 }
