@@ -71,7 +71,7 @@ struct MainNavigationView: View {
                 }
             }
             .navigationTitle("Luh App")
-            .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 320)
+            .navigationSplitViewColumnWidth(ideal: 240)
         } detail: {
             HomeWelcomeView()
         }
