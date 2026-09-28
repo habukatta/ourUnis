@@ -1545,7 +1545,6 @@ struct GroupDetailView: View {
         
         // 1. Optimistically update local progressList immediately
         let optimisticProg = GroupCollegeProgress(
-            id: previousProg?.id,
             groupCollegeId: cid,
             userId: uid,
             appStatus: status,
@@ -1636,7 +1635,6 @@ struct GroupDetailView: View {
             self.votesList.removeAll(where: { $0.groupCollegeId == cid && $0.userId == uid })
         } else {
             let optimisticVote = GroupCollegeVote(
-                id: nil,
                 groupCollegeId: cid,
                 userId: uid,
                 voteValue: targetVote,
