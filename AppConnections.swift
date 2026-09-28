@@ -1209,6 +1209,11 @@ struct GroupDetailView: View {
     @State private var errorMessage: String?
     @State private var copiedCode = false
     
+    // Concurrency / optimistic version tracking
+    @State private var interestVersions: [UUID: Int] = [:]
+    @State private var voteVersions: [UUID: Int] = [:]
+    @State private var isVoteInFlight: [UUID: Bool] = [:]
+    
     var myId: UUID? {
         if let id = AuthViewModel.shared.currentProfile?.id {
             return id
@@ -1330,8 +1335,9 @@ struct GroupDetailView: View {
                             allProgressForCollege: getAllProgress(for: college),
                             votesForCollege: getVotes(for: college),
                             myVoteValue: getMyVoteValue(for: college),
+                            isVoteDisabled: isVoteInFlight[college.id ?? UUID()] == true,
                             onSelectMyInterest: { col, level in
-                                Task { await setMyInterest(for: col, interestLevel: level) }
+                                setMyInterestOptimistic(for: col, interestLevel: level)
                             },
                             onEditMyProgress: { col in
                                 editingCollegeForProgress = col
@@ -1340,7 +1346,7 @@ struct GroupDetailView: View {
                                 viewingCollegeForGroupProgress = col
                             },
                             onVote: { col, requestedVote in
-                                Task { await handleVote(for: col, targetVote: requestedVote) }
+                                handleVoteOptimistic(for: col, targetVote: requestedVote)
                             },
                             onDelete: { col in
                                 collegeToDelete = col
@@ -1525,31 +1531,69 @@ struct GroupDetailView: View {
         return votesList.first(where: { $0.groupCollegeId == cid && $0.userId == uid })?.voteValue
     }
     
-    private func setMyInterest(for college: GroupCollege, interestLevel: Int) async {
-        guard let cid = college.id else { return }
-        let currentProg = getMyProgress(for: college)
+    private func setMyInterestOptimistic(for college: GroupCollege, interestLevel: Int) {
+        guard let cid = college.id, let uid = myId else { return }
         
-        let newLevel: Int? = (currentProg?.interestLevel == interestLevel) ? nil : interestLevel
-        let status = currentProg?.appStatus ?? "Not Started"
-        let notes = currentProg?.notes
+        // Track request version for race condition protection
+        let nextVersion = (interestVersions[cid] ?? 0) + 1
+        interestVersions[cid] = nextVersion
         
-        do {
-            let updated = try await GroupsService.saveMyProgress(
-                groupCollegeId: cid,
-                appStatus: status,
-                notes: notes,
-                interestLevel: newLevel
-            )
-            await MainActor.run {
-                if let idx = self.progressList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == updated.userId }) {
-                    self.progressList[idx] = updated
-                } else {
-                    self.progressList.append(updated)
+        let previousProg = getMyProgress(for: college)
+        let newLevel: Int? = (previousProg?.interestLevel == interestLevel) ? nil : interestLevel
+        let status = previousProg?.appStatus ?? "Not Started"
+        let notes = previousProg?.notes
+        
+        // 1. Optimistically update local progressList immediately
+        let optimisticProg = GroupCollegeProgress(
+            id: previousProg?.id,
+            groupCollegeId: cid,
+            userId: uid,
+            appStatus: status,
+            notes: notes,
+            interestLevel: newLevel,
+            updatedAt: Date()
+        )
+        if let idx = self.progressList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == uid }) {
+            self.progressList[idx] = optimisticProg
+        } else {
+            self.progressList.append(optimisticProg)
+        }
+        
+        // 2. Perform Supabase request asynchronously in the background
+        Task {
+            do {
+                let updated = try await GroupsService.saveMyProgress(
+                    groupCollegeId: cid,
+                    appStatus: status,
+                    notes: notes,
+                    interestLevel: newLevel
+                )
+                await MainActor.run {
+                    // Only apply if this is still the latest request for this college
+                    if self.interestVersions[cid] == nextVersion {
+                        if let idx = self.progressList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == uid }) {
+                            self.progressList[idx] = updated
+                        } else {
+                            self.progressList.append(updated)
+                        }
+                    }
                 }
-            }
-        } catch {
-            await MainActor.run {
-                self.errorMessage = "Failed to update interest: \(error.localizedDescription)"
+            } catch {
+                await MainActor.run {
+                    // Only rollback if no newer action superseded this one
+                    if self.interestVersions[cid] == nextVersion {
+                        if let prev = previousProg {
+                            if let idx = self.progressList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == uid }) {
+                                self.progressList[idx] = prev
+                            } else {
+                                self.progressList.append(prev)
+                            }
+                        } else {
+                            self.progressList.removeAll(where: { $0.groupCollegeId == cid && $0.userId == uid })
+                        }
+                        self.errorMessage = "Couldn't update your interest. Please try again later."
+                    }
+                }
             }
         }
     }
@@ -1573,31 +1617,71 @@ struct GroupDetailView: View {
         }
     }
     
-    private func handleVote(for college: GroupCollege, targetVote: Int) async {
+    private func handleVoteOptimistic(for college: GroupCollege, targetVote: Int) {
         guard let cid = college.id, let uid = myId else { return }
+        
+        // Guard against double taps while request is being processed
+        guard isVoteInFlight[cid] != true else { return }
+        isVoteInFlight[cid] = true
+        
+        let nextVersion = (voteVersions[cid] ?? 0) + 1
+        voteVersions[cid] = nextVersion
+        
+        let previousVotesSnapshot = self.votesList
         let currentVote = getMyVoteValue(for: college)
         
-        do {
-            if currentVote == targetVote {
-                // Tapping active vote toggles it off / resets it
-                try await GroupsService.deleteMyVote(groupCollegeId: cid)
-                await MainActor.run {
-                    self.votesList.removeAll(where: { $0.groupCollegeId == cid && $0.userId == uid })
-                }
+        // 1. Optimistically update local votesList immediately
+        if currentVote == targetVote {
+            // Tapping active vote removes it immediately
+            self.votesList.removeAll(where: { $0.groupCollegeId == cid && $0.userId == uid })
+        } else {
+            let optimisticVote = GroupCollegeVote(
+                id: nil,
+                groupCollegeId: cid,
+                userId: uid,
+                voteValue: targetVote,
+                createdAt: Date()
+            )
+            if let idx = self.votesList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == uid }) {
+                self.votesList[idx] = optimisticVote
             } else {
-                // Upsert new vote value (1 or -1)
-                let upserted = try await GroupsService.saveMyVote(groupCollegeId: cid, voteValue: targetVote)
-                await MainActor.run {
-                    if let idx = self.votesList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == uid }) {
-                        self.votesList[idx] = upserted
-                    } else {
-                        self.votesList.append(upserted)
+                self.votesList.append(optimisticVote)
+            }
+        }
+        
+        // 2. Perform Supabase request asynchronously
+        Task {
+            do {
+                if currentVote == targetVote {
+                    try await GroupsService.deleteMyVote(groupCollegeId: cid)
+                    await MainActor.run {
+                        self.isVoteInFlight[cid] = false
+                        if self.voteVersions[cid] == nextVersion {
+                            self.votesList.removeAll(where: { $0.groupCollegeId == cid && $0.userId == uid })
+                        }
+                    }
+                } else {
+                    let upserted = try await GroupsService.saveMyVote(groupCollegeId: cid, voteValue: targetVote)
+                    await MainActor.run {
+                        self.isVoteInFlight[cid] = false
+                        if self.voteVersions[cid] == nextVersion {
+                            if let idx = self.votesList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == uid }) {
+                                self.votesList[idx] = upserted
+                            } else {
+                                self.votesList.append(upserted)
+                            }
+                        }
                     }
                 }
-            }
-        } catch {
-            await MainActor.run {
-                self.errorMessage = "Failed to update vote: \(error.localizedDescription)"
+            } catch {
+                await MainActor.run {
+                    self.isVoteInFlight[cid] = false
+                    if self.voteVersions[cid] == nextVersion {
+                        // Rollback to previous votes snapshot
+                        self.votesList = previousVotesSnapshot
+                        self.errorMessage = "Couldn't update your vote. Please try again later."
+                    }
+                }
             }
         }
     }
@@ -1611,6 +1695,7 @@ struct GroupCollegeCardView: View {
     let allProgressForCollege: [GroupCollegeProgress]
     let votesForCollege: [GroupCollegeVote]
     let myVoteValue: Int?
+    var isVoteDisabled: Bool = false
     
     var onSelectMyInterest: (GroupCollege, Int) -> Void
     var onEditMyProgress: (GroupCollege) -> Void
@@ -1709,19 +1794,19 @@ struct GroupCollegeCardView: View {
                 Spacer()
                 
                 // Compact Upvotes / Downvotes Controls
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     // Upvote Button
                     Button {
                         onVote(college, 1)
                     } label: {
-                        HStack(spacing: 3) {
+                        HStack(spacing: 4) {
                             Image(systemName: myVoteValue == 1 ? "arrow.up.circle.fill" : "arrow.up.circle")
-                                .font(.system(size: 13, weight: myVoteValue == 1 ? .bold : .medium))
+                                .font(.system(size: 14, weight: myVoteValue == 1 ? .bold : .medium))
                             Text("\(upvoteCount)")
                                 .font(.system(size: 11, weight: myVoteValue == 1 ? .bold : .medium))
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
+                        .frame(minWidth: 44, minHeight: 26)
+                        .padding(.horizontal, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 6)
                                 .fill(myVoteValue == 1 ? Color.blue.opacity(0.18) : Color.clear)
@@ -1730,23 +1815,25 @@ struct GroupCollegeCardView: View {
                             RoundedRectangle(cornerRadius: 6)
                                 .stroke(myVoteValue == 1 ? Color.blue.opacity(0.7) : Color.secondary.opacity(0.2), lineWidth: 1)
                         )
+                        .contentShape(Rectangle())
                         .foregroundColor(myVoteValue == 1 ? .blue : .secondary)
                     }
                     .buttonStyle(.plain)
+                    .disabled(isVoteDisabled)
                     .help(myVoteValue == 1 ? "Remove upvote" : "Upvote this college")
                     
                     // Downvote Button
                     Button {
                         onVote(college, -1)
                     } label: {
-                        HStack(spacing: 3) {
+                        HStack(spacing: 4) {
                             Image(systemName: myVoteValue == -1 ? "arrow.down.circle.fill" : "arrow.down.circle")
-                                .font(.system(size: 13, weight: myVoteValue == -1 ? .bold : .medium))
+                                .font(.system(size: 14, weight: myVoteValue == -1 ? .bold : .medium))
                             Text("\(downvoteCount)")
                                 .font(.system(size: 11, weight: myVoteValue == -1 ? .bold : .medium))
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
+                        .frame(minWidth: 44, minHeight: 26)
+                        .padding(.horizontal, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 6)
                                 .fill(myVoteValue == -1 ? Color.red.opacity(0.18) : Color.clear)
@@ -1755,9 +1842,11 @@ struct GroupCollegeCardView: View {
                             RoundedRectangle(cornerRadius: 6)
                                 .stroke(myVoteValue == -1 ? Color.red.opacity(0.7) : Color.secondary.opacity(0.2), lineWidth: 1)
                         )
+                        .contentShape(Rectangle())
                         .foregroundColor(myVoteValue == -1 ? .red : .secondary)
                     }
                     .buttonStyle(.plain)
+                    .disabled(isVoteDisabled)
                     .help(myVoteValue == -1 ? "Remove downvote" : "Downvote this college")
                 }
                 
@@ -2385,6 +2474,9 @@ struct SharedCollegesView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     
+    // Concurrency / optimistic version tracking for 1-on-1 interest
+    @State private var interestVersions: [UUID: Int] = [:]
+    
     var myId: UUID? {
         if let id = AuthViewModel.shared.currentProfile?.id {
             return id
@@ -2515,7 +2607,7 @@ struct SharedCollegesView: View {
                             myProgress: getProgress(for: college, userId: myId),
                             friendProgress: getProgress(for: college, userId: friendId),
                             onSelectMyInterest: { col, level in
-                                Task { await setMyInterest(for: col, interestLevel: level) }
+                                setMyInterestOptimistic(for: col, interestLevel: level)
                             },
                             onEditMyProgress: { col in
                                 editingCollegeForProgress = col
@@ -2741,31 +2833,45 @@ struct SharedCollegesView: View {
         }
     }
     
-    private func setMyInterest(for college: SharedCollege, interestLevel: Int) async {
+    private func setMyInterestOptimistic(for college: SharedCollege, interestLevel: Int) {
         guard let cid = college.id, let uid = myId else { return }
         
-        let existingProg = progressList.first(where: { $0.sharedCollegeId == cid && $0.userId == uid })
+        let nextVersion = (interestVersions[cid] ?? 0) + 1
+        interestVersions[cid] = nextVersion
+        
+        let previousProg = progressList.first(where: { $0.sharedCollegeId == cid && $0.userId == uid })
         
         // Toggle behavior: tapping the already selected interest deselects it (sets to nil)
-        let newInterestLevel: Int? = (existingProg?.interestLevel == interestLevel) ? nil : interestLevel
+        let newInterestLevel: Int? = (previousProg?.interestLevel == interestLevel) ? nil : interestLevel
         
-        var updatedProg = existingProg ?? SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: nil, interestLevel: nil)
-        updatedProg.interestLevel = newInterestLevel
+        var optimisticProg = previousProg ?? SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: nil, interestLevel: nil)
+        optimisticProg.interestLevel = newInterestLevel
         
-        do {
-            try await SupabaseManager.client
-                .from("shared_college_progress")
-                .upsert(updatedProg)
-                .execute()
-            
-            await MainActor.run {
-                self.progressList.removeAll(where: { $0.sharedCollegeId == cid && $0.userId == uid })
-                self.progressList.append(updatedProg)
-            }
-        } catch {
-            print("Error updating interest level: \(error)")
-            await MainActor.run {
-                self.errorMessage = "Failed to update interest: \(error.localizedDescription)"
+        // 1. Immediate optimistic UI update
+        self.progressList.removeAll(where: { $0.sharedCollegeId == cid && $0.userId == uid })
+        self.progressList.append(optimisticProg)
+        
+        // 2. Asynchronous background sync
+        Task {
+            do {
+                try await SupabaseManager.client
+                    .from("shared_college_progress")
+                    .upsert(optimisticProg)
+                    .execute()
+                
+                // Success: keep state if this is still the active version
+            } catch {
+                print("Error updating interest level: \(error)")
+                await MainActor.run {
+                    // Rollback if no newer request superseded this
+                    if self.interestVersions[cid] == nextVersion {
+                        self.progressList.removeAll(where: { $0.sharedCollegeId == cid && $0.userId == uid })
+                        if let prev = previousProg {
+                            self.progressList.append(prev)
+                        }
+                        self.errorMessage = "Couldn't update your interest. Please try again later."
+                    }
+                }
             }
         }
     }
