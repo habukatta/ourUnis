@@ -1172,109 +1172,536 @@ struct JoinGroupSheet: View {
     }
 }
 
-// MARK: - Group Detail View (Phase 1 Placeholder)
+// MARK: - Group Detail View (Group Shared Colleges Screen)
 
 struct GroupDetailView: View {
     let group: Group
     var userRole: String = "Member"
     
+    @State private var groupColleges: [GroupCollege] = []
+    @State private var myColleges: [PrivateCollege] = []
+    @State private var showingAddCollegeSheet = false
+    @State private var collegeToDelete: GroupCollege?
+    @State private var showingDeleteConfirm = false
+    @State private var isLoading = false
+    @State private var errorMessage: String?
     @State private var copiedCode = false
     
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                // Header Card
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 12) {
-                        Image(systemName: "person.2.circle.fill")
-                            .font(.system(size: 36))
+        VStack(spacing: 0) {
+            // Group Header Card with Join Code
+            HStack(spacing: 12) {
+                Image(systemName: "person.2.circle.fill")
+                    .font(.title2)
+                    .foregroundColor(.accentColor)
+                
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(group.name)
+                            .font(.headline)
+                            .foregroundColor(.primary)
+                        
+                        Text(userRole)
+                            .font(.caption2)
+                            .fontWeight(.semibold)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.accentColor.opacity(0.12))
                             .foregroundColor(.accentColor)
+                            .clipShape(Capsule())
+                    }
+                    
+                    HStack(spacing: 6) {
+                        Text("Join Code:")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                         
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 8) {
-                                Text(group.name)
-                                    .font(.title2)
-                                    .fontWeight(.bold)
-                                
-                                Text(userRole)
-                                    .font(.caption2)
-                                    .fontWeight(.semibold)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.accentColor.opacity(0.12))
-                                    .foregroundColor(.accentColor)
-                                    .cornerRadius(4)
+                        Text(group.joinCode)
+                            .font(.system(.caption, design: .monospaced))
+                            .fontWeight(.semibold)
+                            .foregroundColor(.primary)
+                            .textSelection(.enabled)
+                        
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(group.joinCode, forType: .string)
+                            copiedCode = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                                copiedCode = false
                             }
-                            
-                            HStack(spacing: 8) {
-                                Text("Join Code:")
-                                    .font(.subheadline)
-                                    .foregroundColor(.secondary)
-                                
-                                Text(group.joinCode)
-                                    .font(.system(.subheadline, design: .monospaced))
-                                    .fontWeight(.semibold)
-                                    .foregroundColor(.primary)
-                                    .textSelection(.enabled)
-                                
-                                Button {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(group.joinCode, forType: .string)
-                                    copiedCode = true
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                                        copiedCode = false
-                                    }
-                                } label: {
-                                    Label(copiedCode ? "Copied" : "Copy", systemImage: copiedCode ? "checkmark" : "doc.on.doc")
-                                        .font(.caption)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
+                        } label: {
+                            Label(copiedCode ? "Copied" : "Copy", systemImage: copiedCode ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 10))
                         }
-                        
-                        Spacer()
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
                     }
                 }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(12)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
-                )
                 
-                // Group Shared Colleges Placeholder Area
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(Color(NSColor.controlBackgroundColor).opacity(0.8))
+            .overlay(
+                Rectangle()
+                    .stroke(Color.secondary.opacity(0.35), lineWidth: 1)
+            )
+            
+            if let errorMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundColor(.orange)
+                    Text(errorMessage)
+                        .font(.callout)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button("Dismiss") {
+                        self.errorMessage = nil
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(.blue)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.12))
+            }
+            
+            if groupColleges.isEmpty && !isLoading {
                 VStack(spacing: 16) {
                     Image(systemName: "building.columns")
-                        .font(.system(size: 48))
+                        .font(.system(size: 50))
                         .foregroundColor(.secondary)
-                    
-                    Text("Group Shared Colleges")
-                        .font(.title3)
+                    Text("No Group Colleges Yet")
+                        .font(.title2)
                         .fontWeight(.semibold)
-                    
-                    Text("Group colleges, collaborative voting, notes, and member interest levels will be implemented in the next phase.")
+                    Text("Colleges added here are shared with everyone in \(group.name). Group members can track application opening dates and deadlines together.")
                         .font(.body)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
+                        .frame(maxWidth: 480)
+                    
+                    Button {
+                        showingAddCollegeSheet = true
+                    } label: {
+                        Label("Add College to Group", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .padding(.top, 4)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 50)
-                .padding(.horizontal, 20)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(12)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
-                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding()
+            } else {
+                List {
+                    ForEach(groupColleges) { college in
+                        GroupCollegeCardView(
+                            college: college,
+                            onDelete: { col in
+                                collegeToDelete = col
+                                showingDeleteConfirm = true
+                            }
+                        )
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                    }
+                }
+                .listStyle(.plain)
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle(group.name)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showingAddCollegeSheet = true
+                } label: {
+                    Label("Add College", systemImage: "plus")
+                }
+            }
+            ToolbarItem(placement: .automatic) {
+                Button {
+                    Task { await fetchGroupColleges() }
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .disabled(isLoading)
+            }
+        }
+        .task {
+            await fetchGroupColleges()
+            await fetchMyPrivateColleges()
+        }
+        .sheet(isPresented: $showingAddCollegeSheet) {
+            AddGroupCollegeSheet(
+                groupName: group.name,
+                availablePrivateColleges: myColleges,
+                onAdd: { name, openDate, deadline in
+                    try await addGroupCollege(name: name, openDate: openDate, deadline: deadline)
+                }
+            )
+        }
+        .confirmationDialog(
+            "Remove \(collegeToDelete?.name ?? "College") from Group?",
+            isPresented: $showingDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Remove from Group", role: .destructive) {
+                if let toDelete = collegeToDelete {
+                    Task { await deleteGroupCollege(toDelete) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This will remove this college from the shared group list for all members of \(group.name).")
+        }
+    }
+    
+    // MARK: - Data Operations
+    
+    private func fetchGroupColleges() async {
+        guard let gid = group.id else { return }
+        isLoading = true
+        errorMessage = nil
+        do {
+            let fetched = try await GroupsService.fetchGroupColleges(groupId: gid)
+            await MainActor.run {
+                self.groupColleges = fetched
+                self.isLoading = false
+            }
+        } catch {
+            await MainActor.run {
+                self.errorMessage = "Failed to load group colleges: \(error.localizedDescription)"
+                self.isLoading = false
+            }
+        }
+    }
+    
+    private func fetchMyPrivateColleges() async {
+        do {
+            let priv: [PrivateCollege] = try await SupabaseManager.client
+                .from("private_colleges")
+                .select()
+                .order("name", ascending: true)
+                .execute()
+                .value
+            await MainActor.run {
+                self.myColleges = priv
+            }
+        } catch {
+            print("Error fetching private colleges: \(error)")
+        }
+    }
+    
+    private func addGroupCollege(name: String, openDate: Date?, deadline: Date?) async throws {
+        guard let gid = group.id else { return }
+        let inserted = try await GroupsService.addGroupCollege(
+            groupId: gid,
+            name: name,
+            appOpenDate: openDate,
+            appDeadline: deadline
+        )
+        await MainActor.run {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                self.groupColleges.insert(inserted, at: 0)
+            }
+        }
+    }
+    
+    private func deleteGroupCollege(_ college: GroupCollege) async {
+        guard let id = college.id else { return }
+        do {
+            try await GroupsService.deleteGroupCollege(id: id)
+            await MainActor.run {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    self.groupColleges.removeAll(where: { $0.id == id })
+                }
+            }
+        } catch {
+            await MainActor.run {
+                self.errorMessage = "Failed to remove college: \(error.localizedDescription)"
+            }
+        }
+    }
+}
+
+// MARK: - Group College Card View (Visually Identical to SharedCollegeCardView)
+
+struct GroupCollegeCardView: View {
+    let college: GroupCollege
+    var onDelete: (GroupCollege) -> Void
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // TOP ROW: College Name & Shared Dates & Delete button
+            HStack(alignment: .center, spacing: 18) {
+                // College Name
+                Text(college.name)
+                    .font(.title3)
+                    .fontWeight(.bold)
+                    .foregroundColor(.primary)
+                    .frame(minWidth: 200, maxWidth: 320, alignment: .leading)
+                    .lineLimit(2)
+                
+                Divider()
+                    .frame(height: 20)
+                    .opacity(0.4)
+                
+                // Shared Dates Section
+                HStack(spacing: 20) {
+                    // Application Opening Date
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar.badge.clock")
+                            .foregroundColor(.blue)
+                            .font(.subheadline)
+                            .frame(width: 16)
+                        if let openDate = college.appOpenDate {
+                            Text("Opens: \(openDate, format: .dateTime.month(.abbreviated).day().year())")
+                                .font(.subheadline)
+                                .fontWeight(.medium)
+                                .foregroundColor(.primary)
+                            Text("• \(openDateSupplementary(openDate))")
+                                .font(.caption)
+                                .foregroundColor(openDateColor(openDate))
+                        } else {
+                            Text("Opens: Not specified")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    
+                    // Application Deadline
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar")
+                            .foregroundColor(college.appDeadline.map { isOverdue($0) ? .red : .primary } ?? .secondary.opacity(0.5))
+                            .font(.subheadline)
+                            .frame(width: 16)
+                        if let deadline = college.appDeadline {
+                            Text("Deadline: \(deadline, format: .dateTime.month(.abbreviated).day().year())")
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                                .foregroundColor(isOverdue(deadline) ? .red : .primary)
+                            Text("• \(deadlineSupplementary(deadline))")
+                                .font(.caption)
+                                .fontWeight(.medium)
+                                .foregroundColor(deadlineColor(deadline))
+                        } else {
+                            Text("Deadline: Not specified")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+                
+                Spacer()
+                
+                // Remove Button
+                Button {
+                    onDelete(college)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.caption)
+                        .foregroundColor(.secondary.opacity(0.6))
+                }
+                .buttonStyle(.plain)
+                .help("Remove from group")
+            }
+        }
+        .padding(.vertical, 14)
+        .padding(.horizontal, 14)
+        .background(Color(NSColor.controlBackgroundColor).opacity(0.55))
+        .cornerRadius(10)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Color.secondary.opacity(0.36), lineWidth: 1.25)
+        )
+    }
+    
+    // Helpers for dates
+    private func isOverdue(_ date: Date) -> Bool {
+        Calendar.current.startOfDay(for: date) < Calendar.current.startOfDay(for: Date())
+    }
+    
+    private func deadlineSupplementary(_ deadline: Date) -> String {
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: Date())
+        let startOfDeadline = calendar.startOfDay(for: deadline)
+        let components = calendar.dateComponents([.day], from: startOfToday, to: startOfDeadline)
+        guard let days = components.day else { return "" }
+        if days < 0 {
+            return "Overdue by \(abs(days)) day\(abs(days) == 1 ? "" : "s")"
+        } else if days == 0 {
+            return "Due today"
+        } else if days == 1 {
+            return "Due tomorrow"
+        } else {
+            return "\(days) days remaining"
+        }
+    }
+    
+    private func deadlineColor(_ deadline: Date) -> Color {
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: Date())
+        let startOfDeadline = calendar.startOfDay(for: deadline)
+        let days = calendar.dateComponents([.day], from: startOfToday, to: startOfDeadline).day ?? 0
+        if days < 0 {
+            return .red
+        } else if days <= 3 {
+            return .orange
+        } else {
+            return .secondary
+        }
+    }
+    
+    private func openDateSupplementary(_ openDate: Date) -> String {
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: Date())
+        let startOfOpen = calendar.startOfDay(for: openDate)
+        let components = calendar.dateComponents([.day], from: startOfToday, to: startOfOpen)
+        guard let days = components.day else { return "" }
+        if days < 0 {
+            return "Opened \(abs(days)) day\(abs(days) == 1 ? "" : "s") ago"
+        } else if days == 0 {
+            return "Opens today"
+        } else if days == 1 {
+            return "Opens tomorrow"
+        } else {
+            return "Opens in \(days) days"
+        }
+    }
+    
+    private func openDateColor(_ openDate: Date) -> Color {
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: Date())
+        let startOfOpen = calendar.startOfDay(for: openDate)
+        let days = calendar.dateComponents([.day], from: startOfToday, to: startOfOpen).day ?? 0
+        if days <= 0 {
+            return .green
+        } else {
+            return .secondary
+        }
+    }
+}
+
+// MARK: - Add Group College Sheet
+
+struct AddGroupCollegeSheet: View {
+    let groupName: String
+    let availablePrivateColleges: [PrivateCollege]
+    var onAdd: (String, Date?, Date?) async throws -> Void
+    
+    @State private var collegeName = ""
+    @State private var hasOpenDate = false
+    @State private var appOpenDate = Date()
+    @State private var hasDeadline = false
+    @State private var appDeadline = Calendar.current.date(byAdding: .month, value: 2, to: Date()) ?? Date()
+    @State private var selectedImportId: UUID? = nil
+    
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+    @Environment(\.dismiss) private var dismiss
+    
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .foregroundColor(.red)
+                            .font(.callout)
+                    }
+                }
+                
+                if !availablePrivateColleges.isEmpty {
+                    Section("Quick Import from My Colleges") {
+                        Picker("Select College", selection: $selectedImportId) {
+                            Text("Enter custom college below...").tag(nil as UUID?)
+                            ForEach(availablePrivateColleges) { col in
+                                Text(col.name).tag(col.id as UUID?)
+                            }
+                        }
+                        .onChange(of: selectedImportId) { _, newId in
+                            if let col = availablePrivateColleges.first(where: { $0.id == newId }) {
+                                collegeName = col.name
+                                if let open = col.appOpenDate {
+                                    hasOpenDate = true
+                                    appOpenDate = open
+                                }
+                                if let deadline = col.appDeadline {
+                                    hasDeadline = true
+                                    appDeadline = deadline
+                                }
+                            }
+                        }
+                    }
+                }
+                
+                Section("Group College Details") {
+                    TextField("College Name", text: $collegeName, prompt: Text("e.g. Georgia Tech, MIT, Stanford"))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body)
+                }
+                
+                Section("Application Dates") {
+                    Toggle("Set Opening Date", isOn: $hasOpenDate)
+                    if hasOpenDate {
+                        DatePicker("Opens", selection: $appOpenDate, displayedComponents: [.date])
+                    }
+                    
+                    Toggle("Set Deadline", isOn: $hasDeadline)
+                    if hasDeadline {
+                        DatePicker("Deadline", selection: $appDeadline, displayedComponents: [.date])
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Add College to \(groupName)")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                    .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add to Group") {
+                        Task { await handleSave() }
+                    }
+                    .disabled(collegeName.trimmingCharacters(in: .whitespaces).isEmpty || isSaving)
+                }
+            }
+            .overlay {
+                if isSaving {
+                    ProgressView("Adding college to group...")
+                        .padding(16)
+                        .background(.ultraThinMaterial)
+                        .cornerRadius(10)
+                }
+            }
+        }
+        .frame(minWidth: 500, minHeight: 400)
+    }
+    
+    private func handleSave() async {
+        let trimmedName = collegeName.trimmingCharacters(in: .whitespaces)
+        guard !trimmedName.isEmpty else {
+            errorMessage = "College name is required."
+            return
+        }
+        
+        isSaving = true
+        errorMessage = nil
+        
+        do {
+            try await onAdd(
+                trimmedName,
+                hasOpenDate ? appOpenDate : nil,
+                hasDeadline ? appDeadline : nil
+            )
+            dismiss()
+        } catch {
+            errorMessage = "Failed to add college: \(error.localizedDescription)"
+            isSaving = false
+        }
     }
 }
 
