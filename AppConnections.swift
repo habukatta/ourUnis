@@ -1255,6 +1255,7 @@ struct GroupDetailView: View {
     @State private var myColleges: [PrivateCollege] = []
     
     @State private var showingAddCollegeSheet = false
+    @State private var showingGroupMembersSheet = false
     @State private var editingCollegeForProgress: GroupCollege?
     @State private var viewingCollegeForGroupProgress: GroupCollege?
     @State private var collegeToDelete: GroupCollege?
@@ -1327,6 +1328,17 @@ struct GroupDetailView: View {
                 }
                 
                 Spacer()
+                
+                Button {
+                    showingGroupMembersSheet = true
+                } label: {
+                    Label("View Group Members", systemImage: "person.2")
+                        .font(.subheadline)
+                        .fontWeight(.medium)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .help("View all members in \(group.name)")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -1461,6 +1473,13 @@ struct GroupDetailView: View {
                 members: groupMembers,
                 profiles: memberProfiles,
                 progressList: getAllProgress(for: col)
+            )
+        }
+        .sheet(isPresented: $showingGroupMembersSheet) {
+            ViewGroupMembersSheet(
+                group: group,
+                members: groupMembers,
+                profiles: memberProfiles
             )
         }
         .confirmationDialog(
@@ -2380,6 +2399,200 @@ struct ViewGroupInterestProgressSheet: View {
         case 0: return "Not interested"
         default: return ""
         }
+    }
+}
+
+// MARK: - View Group Members Sheet
+
+struct ViewGroupMembersSheet: View {
+    let group: Group
+    let initialMembers: [GroupMember]
+    let initialProfiles: [Profile]
+    
+    @State private var members: [GroupMember]
+    @State private var profiles: [Profile]
+    @State private var isLoading = false
+    @State private var selectedMemberForProfile: GroupMember?
+    @State private var searchText = ""
+    
+    @Environment(\.dismiss) private var dismiss
+    
+    init(group: Group, members: [GroupMember], profiles: [Profile]) {
+        self.group = group
+        self.initialMembers = members
+        self.initialProfiles = profiles
+        _members = State(initialValue: members)
+        _profiles = State(initialValue: profiles)
+    }
+    
+    private func profile(for userId: UUID) -> Profile? {
+        profiles.first(where: { $0.id == userId })
+    }
+    
+    private func memberDisplayName(for member: GroupMember) -> String {
+        if let p = profile(for: member.userId) {
+            if let user = p.username, !user.trimmingCharacters(in: .whitespaces).isEmpty {
+                return "@\(user)"
+            }
+            if let name = p.displayName, !name.trimmingCharacters(in: .whitespaces).isEmpty, !name.contains("@") {
+                return name
+            }
+            if !p.friendCode.isEmpty {
+                return "Member (\(p.friendCode))"
+            }
+        }
+        return "Member"
+    }
+    
+    private func roleBadgeText(for role: String) -> String {
+        switch role.lowercased() {
+        case "owner":
+            return "Owner"
+        case "admin":
+            return "Admin"
+        default:
+            return "Member"
+        }
+    }
+    
+    private var filteredMembers: [GroupMember] {
+        let trimmed = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        if trimmed.isEmpty {
+            return members
+        }
+        return members.filter { member in
+            let name = memberDisplayName(for: member).lowercased()
+            let role = member.role.lowercased()
+            let code = profile(for: member.userId)?.friendCode.lowercased() ?? ""
+            return name.contains(trimmed) || role.contains(trimmed) || code.contains(trimmed)
+        }
+    }
+    
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                // Info banner
+                HStack(spacing: 8) {
+                    Image(systemName: "person.2.fill")
+                        .foregroundColor(.accentColor)
+                    Text("\(members.count) member\(members.count == 1 ? "" : "s") in \(group.name)")
+                        .font(.subheadline)
+                        .fontWeight(.medium)
+                        .foregroundColor(.primary)
+                    Spacer()
+                    if isLoading {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color(NSColor.controlBackgroundColor))
+                
+                Divider()
+                
+                if members.isEmpty && !isLoading {
+                    VStack(spacing: 12) {
+                        Image(systemName: "person.2")
+                            .font(.system(size: 40))
+                            .foregroundColor(.secondary)
+                        Text("No Members Found")
+                            .font(.headline)
+                            .foregroundColor(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding()
+                } else {
+                    List {
+                        ForEach(filteredMembers) { member in
+                            HStack(spacing: 12) {
+                                Image(systemName: "person.crop.circle.fill")
+                                    .font(.system(size: 32))
+                                    .foregroundColor(.accentColor)
+                                
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(memberDisplayName(for: member))
+                                            .font(.headline)
+                                            .foregroundColor(.primary)
+                                        
+                                        Text(roleBadgeText(for: member.role))
+                                            .font(.caption2)
+                                            .fontWeight(.semibold)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(
+                                                member.role.lowercased() == "owner"
+                                                    ? Color.orange.opacity(0.18)
+                                                    : Color.accentColor.opacity(0.12)
+                                            )
+                                            .foregroundColor(
+                                                member.role.lowercased() == "owner"
+                                                    ? .orange
+                                                    : .accentColor
+                                            )
+                                            .clipShape(Capsule())
+                                    }
+                                    
+                                    if let code = profile(for: member.userId)?.friendCode, !code.isEmpty {
+                                        Text("Friend Code: \(code)")
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                    }
+                                }
+                                
+                                Spacer()
+                                
+                                Button {
+                                    selectedMemberForProfile = member
+                                } label: {
+                                    Label("View Profile", systemImage: "person.crop.circle")
+                                        .font(.subheadline)
+                                        .fontWeight(.medium)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.regular)
+                                .help("View \(memberDisplayName(for: member))'s profile")
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                    .listStyle(.inset)
+                }
+            }
+            .navigationTitle("\(group.name) — Group Members")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                }
+            }
+            .task {
+                if let gid = group.id, (members.isEmpty || profiles.isEmpty) {
+                    isLoading = true
+                    let fetchedMembers = (try? await GroupsService.fetchGroupMembers(groupId: gid)) ?? []
+                    let fetchedProfiles = (try? await GroupsService.fetchGroupMemberProfiles(groupId: gid)) ?? []
+                    await MainActor.run {
+                        if !fetchedMembers.isEmpty {
+                            self.members = fetchedMembers
+                        }
+                        if !fetchedProfiles.isEmpty {
+                            self.profiles = fetchedProfiles
+                        }
+                        self.isLoading = false
+                    }
+                }
+            }
+            .sheet(item: $selectedMemberForProfile) { member in
+                let p = profile(for: member.userId)
+                FriendProfileView(
+                    friendId: member.userId,
+                    fallbackProfile: p.map { ConnectedProfile(from: $0) }
+                )
+            }
+        }
+        .frame(minWidth: 540, minHeight: 420)
     }
 }
 
