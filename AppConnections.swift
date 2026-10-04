@@ -2503,61 +2503,67 @@ struct ViewGroupMembersSheet: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding()
                 } else {
-                    List {
-                        ForEach(filteredMembers) { member in
-                            HStack(spacing: 12) {
-                                Image(systemName: "person.crop.circle.fill")
-                                    .font(.system(size: 32))
-                                    .foregroundColor(.accentColor)
-                                
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        Text(memberDisplayName(for: member))
-                                            .font(.headline)
-                                            .foregroundColor(.primary)
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(filteredMembers) { member in
+                                VStack(spacing: 0) {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "person.crop.circle.fill")
+                                            .font(.system(size: 32))
+                                            .foregroundColor(.accentColor)
                                         
-                                        Text(roleBadgeText(for: member.role))
-                                            .font(.caption2)
-                                            .fontWeight(.semibold)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(
-                                                member.role.lowercased() == "owner"
-                                                    ? Color.orange.opacity(0.18)
-                                                    : Color.accentColor.opacity(0.12)
-                                            )
-                                            .foregroundColor(
-                                                member.role.lowercased() == "owner"
-                                                    ? .orange
-                                                    : .accentColor
-                                            )
-                                            .clipShape(Capsule())
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            HStack(spacing: 6) {
+                                                Text(memberDisplayName(for: member))
+                                                    .font(.headline)
+                                                    .foregroundColor(.primary)
+                                                
+                                                Text(roleBadgeText(for: member.role))
+                                                    .font(.caption2)
+                                                    .fontWeight(.semibold)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(
+                                                        member.role.lowercased() == "owner"
+                                                            ? Color.orange.opacity(0.18)
+                                                            : Color.accentColor.opacity(0.12)
+                                                    )
+                                                    .foregroundColor(
+                                                        member.role.lowercased() == "owner"
+                                                            ? .orange
+                                                            : .accentColor
+                                                    )
+                                                    .clipShape(Capsule())
+                                            }
+                                            
+                                            if let code = profile(for: member.userId)?.friendCode, !code.isEmpty {
+                                                Text("Friend Code: \(code)")
+                                                    .font(.caption)
+                                                    .foregroundColor(.secondary)
+                                            }
+                                        }
+                                        
+                                        Spacer()
+                                        
+                                        Button {
+                                            selectedMemberForProfile = member
+                                        } label: {
+                                            Label("View Profile", systemImage: "person.crop.circle")
+                                                .font(.subheadline)
+                                                .fontWeight(.medium)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.regular)
+                                        .help("View \(memberDisplayName(for: member))'s profile")
                                     }
+                                    .padding(.vertical, 8)
                                     
-                                    if let code = profile(for: member.userId)?.friendCode, !code.isEmpty {
-                                        Text("Friend Code: \(code)")
-                                            .font(.caption)
-                                            .foregroundColor(.secondary)
-                                    }
+                                    Divider()
                                 }
-                                
-                                Spacer()
-                                
-                                Button {
-                                    selectedMemberForProfile = member
-                                } label: {
-                                    Label("View Profile", systemImage: "person.crop.circle")
-                                        .font(.subheadline)
-                                        .fontWeight(.medium)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.regular)
-                                .help("View \(memberDisplayName(for: member))'s profile")
+                                .padding(.horizontal, 16)
                             }
-                            .padding(.vertical, 4)
                         }
                     }
-                    .listStyle(.inset)
                 }
             }
             .navigationTitle("\(group.name) — Group Members")

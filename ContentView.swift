@@ -511,7 +511,7 @@ struct ProfileView: View {
                     
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Sign Out of Luh App")
+                            Text("Sign Out")
                                 .font(.body)
                                 .fontWeight(.medium)
                             Text("You can sign back in anytime with your username or email.")
