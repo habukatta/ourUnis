@@ -2,7 +2,7 @@ import SwiftUI
 
 @main struct MyApp: App {
     var body: some Scene {
-        WindowGroup {
+        WindowGroup("ourUnis") {
             ContentView()
                 .frame(minWidth: 900, idealWidth: 1200, maxWidth: .infinity, minHeight: 600, idealHeight: 800, maxHeight: .infinity)
         }

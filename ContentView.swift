@@ -70,7 +70,7 @@ struct MainNavigationView: View {
                     }
                 }
             }
-            .navigationTitle("Luh App")
+            .navigationTitle("ourUnis")
             .navigationSplitViewColumnWidth(ideal: 240)
         } detail: {
             HomeWelcomeView()
@@ -162,6 +162,7 @@ struct HomeWelcomeView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Color(NSColor.windowBackgroundColor))
+        .navigationTitle("ourUnis")
     }
 }
 
@@ -545,7 +546,7 @@ struct ProfileView: View {
             EditUsernameSheet(currentUsername: currentUsername ?? "")
         }
         .confirmationDialog(
-            "Sign out of Luh App?",
+            "Sign out of ourUnis?",
             isPresented: $showingSignOutConfirm,
             titleVisibility: .visible
         ) {
@@ -642,7 +643,7 @@ struct EditUsernameSheet: View {
                         Text("• 3 to 20 characters long")
                         Text("• Letters, numbers, and underscores only")
                         Text("• Cannot start or end with an underscore")
-                        Text("• Must be unique across all Luh App accounts")
+                        Text("• Must be unique across all ourUnis accounts")
                     }
                     .font(.caption)
                     .foregroundColor(.secondary)
