@@ -7,6 +7,9 @@ enum SupabaseConfig {
     /// Fallback project URL provided for the application.
     static let defaultURL = URL(string: "https://zmpuryghgmiushftocan.supabase.co")!
     
+    /// Native macOS custom URL scheme redirect for email verification and auth callbacks.
+    static let authRedirectURL = URL(string: "ourunis://auth/callback")!
+    
     /// The active Supabase project URL.
     static var projectURL: URL {
         if let envUrl = ProcessInfo.processInfo.environment["SUPABASE_URL"],
@@ -61,3 +64,31 @@ enum SupabaseConfig {
         return nil
     }
 }
+
+/*
+ MARK: - Supabase Auth URL & Email Template Configuration (ourUnis)
+ 
+ 1. URL Configuration (Supabase Dashboard -> Authentication -> URL Configuration):
+    - Site URL: ourunis://auth/callback
+    - Redirect URLs: ourunis://auth/callback
+ 
+ 2. Confirm Signup Email Template (Supabase Dashboard -> Authentication -> Email Templates -> Confirm signup):
+    - Subject: Verify your ourUnis email
+    - Message Body (HTML):
+ 
+ <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 28px 24px; color: #1c1c1e;">
+   <h2 style="margin: 0 0 12px 0; font-size: 22px; font-weight: 700;">Welcome to ourUnis!</h2>
+   <p style="margin: 0 0 20px 0; font-size: 15px; line-height: 1.5; color: #3a3a3c;">
+     Thanks for creating your account. Please verify your email to finish setting up your account.
+   </p>
+   <p style="margin: 0 0 24px 0;">
+     <a href="{{ .ConfirmationURL }}" style="display: inline-block; background-color: #007aff; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 15px; padding: 12px 22px; border-radius: 8px;">
+       Verify my email
+     </a>
+   </p>
+   <p style="margin: 0; font-size: 13px; line-height: 1.5; color: #8e8e93;">
+     If you did not create an ourUnis account, you can safely ignore this email.
+   </p>
+ </div>
+*/
+

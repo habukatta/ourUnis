@@ -28,7 +28,12 @@ final class SupabaseManager: @unchecked Sendable {
         
         self.client = SupabaseClient(
             supabaseURL: url,
-            supabaseKey: effectiveKey
+            supabaseKey: effectiveKey,
+            options: SupabaseClientOptions(
+                auth: .init(
+                    redirectToURL: SupabaseConfig.authRedirectURL
+                )
+            )
         )
         
         if !SupabaseConfig.isConfigured {

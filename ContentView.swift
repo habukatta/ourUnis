@@ -515,7 +515,7 @@ struct ProfileView: View {
                             Text("Sign Out")
                                 .font(.body)
                                 .fontWeight(.medium)
-                            Text("You can sign back in anytime with your username or email.")
+                            Text("You can sign back in anytime with your email and password.")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         }
@@ -557,7 +557,7 @@ struct ProfileView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Are you sure you want to sign out? You will need to enter your username/email and password to sign back in.")
+            Text("Are you sure you want to sign out? You will need to enter your email and password to sign back in.")
         }
     }
     

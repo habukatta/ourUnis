@@ -31,6 +31,7 @@
 		38C08938306575D500AB3E47 /* Secrets.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Secrets.plist; sourceTree = "<group>"; };
 		38C08939306575D500AB3E47 /* Secrets.plist.template */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Secrets.plist.template; sourceTree = "<group>"; };
 		38C0893A306575D500AB3E47 /* luh app.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "luh app.entitlements"; sourceTree = "<group>"; };
+		38C0893B306575D500AB3E47 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		38C08A01306575D500AB3E47 /* AppModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModels.swift; sourceTree = "<group>"; };
 		38C08A02306575D500AB3E47 /* AppAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAuth.swift; sourceTree = "<group>"; };
 		38C08A03306575D500AB3E47 /* AppTasks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTasks.swift; sourceTree = "<group>"; };
@@ -59,6 +60,7 @@
 				38C08938306575D500AB3E47 /* Secrets.plist */,
 				38C08939306575D500AB3E47 /* Secrets.plist.template */,
 				38C0893A306575D500AB3E47 /* luh app.entitlements */,
+				38C0893B306575D500AB3E47 /* Info.plist */,
 				38C08A01306575D500AB3E47 /* AppModels.swift */,
 				38C08A02306575D500AB3E47 /* AppAuth.swift */,
 				38C08A03306575D500AB3E47 /* AppTasks.swift */,
@@ -306,6 +308,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ourUnis;
 				INFOPLIST_KEY_CFBundleName = ourUnis;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
@@ -348,6 +351,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ourUnis;
 				INFOPLIST_KEY_CFBundleName = ourUnis;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
