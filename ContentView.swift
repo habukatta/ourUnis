@@ -218,6 +218,8 @@ struct ProfileView: View {
     @State private var copiedUsername = false
     @State private var copiedFriendCode = false
     @State private var isUpdatingShareToggle = false
+    @State private var shareCollegesToggleValue = false
+    @State private var shareToggleErrorMessage: String? = nil
     
     var profile: Profile? {
         authVM.currentProfile
@@ -478,7 +480,7 @@ struct ProfileView: View {
                         }
                         
                         Toggle("Allow Connected Friends to View My Private Colleges", isOn: Binding(
-                            get: { prof.shareMyColleges },
+                            get: { shareCollegesToggleValue },
                             set: { newValue in
                                 Task { await updateShareColleges(newValue) }
                             }
@@ -486,7 +488,22 @@ struct ProfileView: View {
                         .font(.body)
                         .disabled(isUpdatingShareToggle)
                         
-                        Text("When enabled, friends you have connected with can view your private college list.")
+                        if let shareToggleErrorMessage {
+                            HStack(alignment: .top, spacing: 6) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundColor(.red)
+                                    .padding(.top, 1)
+                                Text(shareToggleErrorMessage)
+                                    .font(.caption)
+                                    .foregroundColor(.red)
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.red.opacity(0.1))
+                            .cornerRadius(8)
+                        }
+                        
+                        Text("When enabled, friends you have connected with can view your private college list (notes and requirements stay private).")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -497,6 +514,14 @@ struct ProfileView: View {
                         RoundedRectangle(cornerRadius: 12)
                             .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
                     )
+                    .onAppear {
+                        shareCollegesToggleValue = prof.shareMyColleges
+                    }
+                    .onChange(of: prof.shareMyColleges) { _, newValue in
+                        if !isUpdatingShareToggle {
+                            shareCollegesToggleValue = newValue
+                        }
+                    }
                 }
                 
                 // Section 4: Account Actions & Sign Out
@@ -582,6 +607,9 @@ struct ProfileView: View {
     
     private func updateShareColleges(_ newValue: Bool) async {
         guard let p = profile else { return }
+        let previousValue = p.shareMyColleges
+        shareCollegesToggleValue = newValue
+        shareToggleErrorMessage = nil
         isUpdatingShareToggle = true
         do {
             struct ShareUpdate: Encodable {
@@ -594,8 +622,11 @@ struct ProfileView: View {
                 .execute()
             
             authVM.currentProfile?.shareMyColleges = newValue
+            shareCollegesToggleValue = newValue
         } catch {
             print("Error updating share colleges toggle: \(error)")
+            shareCollegesToggleValue = previousValue
+            shareToggleErrorMessage = "Failed to update sharing preference: \(error.localizedDescription)"
         }
         isUpdatingShareToggle = false
     }

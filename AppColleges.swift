@@ -83,7 +83,7 @@ struct MyCollegesView: View {
                             .id(college.id)
                             .contextMenu {
                                 Button(role: .destructive) {
-                                    Task { await deleteCollege(college) }
+                                    Task { _ = await deleteCollege(college) }
                                 } label: {
                                     Label("Delete College", systemImage: "trash")
                                 }
@@ -127,9 +127,17 @@ struct MyCollegesView: View {
         isLoading = true
         errorMessage = nil
         do {
+            guard let userId = await resolveUserId() else {
+                throw NSError(
+                    domain: "AppColleges",
+                    code: 401,
+                    userInfo: [NSLocalizedDescriptionKey: "Unable to verify your signed-in account."]
+                )
+            }
             let fetched: [PrivateCollege] = try await SupabaseManager.client
                 .from("private_colleges")
                 .select()
+                .eq("user_id", value: userId)
                 .order("created_at", ascending: false)
                 .execute()
                 .value
@@ -160,7 +168,14 @@ struct MyCollegesView: View {
     private func addCollege(_ college: PrivateCollege) async throws {
         var collegeToInsert = college
         if collegeToInsert.userId == nil {
-            collegeToInsert.userId = await resolveUserId()
+            guard let userId = await resolveUserId() else {
+                throw NSError(
+                    domain: "AppColleges",
+                    code: 401,
+                    userInfo: [NSLocalizedDescriptionKey: "You must be signed in to add a college."]
+                )
+            }
+            collegeToInsert.userId = userId
         }
         
         let inserted: PrivateCollege = try await SupabaseManager.client
@@ -180,11 +195,18 @@ struct MyCollegesView: View {
     
     private func updateCollege(_ college: PrivateCollege) async throws {
         let id = college.id
+        let payload = PrivateCollegeMutableUpdate(from: college)
         
-        let updated: PrivateCollege = try await SupabaseManager.client
+        var query = SupabaseManager.client
             .from("private_colleges")
-            .update(college)
+            .update(payload)
             .eq("id", value: id)
+        
+        if let userId = await resolveUserId() {
+            query = query.eq("user_id", value: userId)
+        }
+        
+        let updated: PrivateCollege = try await query
             .select()
             .single()
             .execute()
@@ -197,25 +219,112 @@ struct MyCollegesView: View {
         }
     }
     
-    private func deleteCollege(_ college: PrivateCollege) async {
+    @discardableResult
+    private func deleteCollege(_ college: PrivateCollege) async -> Bool {
         let id = college.id
         do {
-            try await SupabaseManager.client
+            var query = SupabaseManager.client
                 .from("private_colleges")
                 .delete()
                 .eq("id", value: id)
-                .execute()
+            
+            if let userId = await resolveUserId() {
+                query = query.eq("user_id", value: userId)
+            }
+            
+            try await query.execute()
             
             await MainActor.run {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     colleges.removeAll { $0.id == id }
                 }
             }
+            return true
         } catch {
             print("Error deleting college: \(error)")
             await MainActor.run {
                 errorMessage = "Failed to delete college: \(error.localizedDescription)"
             }
+            return false
+        }
+    }
+}
+
+private nonisolated struct PrivateCollegeMutableUpdate: Encodable, Sendable {
+    let name: String
+    let appOpenDate: Date?
+    let appDeadline: Date?
+    let commonAppStatus: String?
+    let progressStatus: String?
+    let requirements: String?
+    let notes: String?
+    
+    private static let dateOnlyFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter
+    }()
+    
+    enum CodingKeys: String, CodingKey {
+        case name
+        case appOpenDate = "app_open_date"
+        case appDeadline = "app_deadline"
+        case commonAppStatus = "common_app_status"
+        case progressStatus = "progress_status"
+        case requirements
+        case notes
+    }
+    
+    init(from college: PrivateCollege) {
+        self.name = college.name
+        self.appOpenDate = college.appOpenDate
+        self.appDeadline = college.appDeadline
+        self.commonAppStatus = college.commonAppStatus
+        self.progressStatus = college.progressStatus
+        self.requirements = college.requirements
+        self.notes = college.notes
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        
+        if let appOpenDate {
+            try container.encode(Self.dateOnlyFormatter.string(from: appOpenDate), forKey: .appOpenDate)
+        } else {
+            try container.encodeNil(forKey: .appOpenDate)
+        }
+        
+        if let appDeadline {
+            try container.encode(Self.dateOnlyFormatter.string(from: appDeadline), forKey: .appDeadline)
+        } else {
+            try container.encodeNil(forKey: .appDeadline)
+        }
+        
+        if let commonAppStatus {
+            try container.encode(commonAppStatus, forKey: .commonAppStatus)
+        } else {
+            try container.encodeNil(forKey: .commonAppStatus)
+        }
+        
+        if let progressStatus {
+            try container.encode(progressStatus, forKey: .progressStatus)
+        } else {
+            try container.encodeNil(forKey: .progressStatus)
+        }
+        
+        if let requirements {
+            try container.encode(requirements, forKey: .requirements)
+        } else {
+            try container.encodeNil(forKey: .requirements)
+        }
+        
+        if let notes {
+            try container.encode(notes, forKey: .notes)
+        } else {
+            try container.encodeNil(forKey: .notes)
         }
     }
 }
@@ -505,7 +614,7 @@ struct CommonAppBadge: View {
 struct CollegeDetailView: View {
     @State var college: PrivateCollege
     var onUpdate: (PrivateCollege) async throws -> Void
-    var onDelete: (PrivateCollege) async -> Void
+    var onDelete: (PrivateCollege) async -> Bool
     
     @State private var showingEditSheet = false
     @State private var showingDeleteConfirm = false
@@ -901,8 +1010,12 @@ struct CollegeDetailView: View {
         ) {
             Button("Delete College", role: .destructive) {
                 Task {
-                    await onDelete(college)
-                    dismiss()
+                    let deleted = await onDelete(college)
+                    if deleted {
+                        dismiss()
+                    } else {
+                        errorMessage = "Failed to delete \(college.name). Please try again."
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -968,10 +1081,10 @@ struct CollegeDetailView: View {
         items.append(RequirementItem(title: trimmed, isCompleted: false))
         var updated = college
         updated.requirements = RequirementItem.format(items)
-        newRequirementTitle = ""
         do {
             try await onUpdate(updated)
             self.college = updated
+            newRequirementTitle = ""
         } catch {
             errorMessage = "Failed to add requirement: \(error.localizedDescription)"
         }

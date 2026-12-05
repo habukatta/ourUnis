@@ -94,7 +94,7 @@ extension SharedCollegeProgress {
 
 // MARK: - Friend Colleges Service (Data Foundation for Connected User's Shared Colleges)
 
-enum FriendCollegesError: LocalizedError {
+enum FriendCollegesError: LocalizedError, Equatable {
     case notConnected
     case sharingDisabled
     case friendNotFound
@@ -112,46 +112,41 @@ enum FriendCollegesError: LocalizedError {
 }
 
 enum FriendCollegesService {
-    /// Fetches the connected user's profile and validates whether they are connected and sharing.
+    /// Fetches scoped peer profile information via `get_peer_profiles` RPC.
     static func fetchFriendProfile(friendId: UUID) async throws -> ConnectedProfile {
-        let profiles: [Profile] = try await SupabaseManager.client
-            .from("profiles")
-            .select()
-            .eq("id", value: friendId)
-            .limit(1)
+        let peers: [PeerProfile] = try await SupabaseManager.client
+            .rpc("get_peer_profiles", params: ["target_ids": [friendId]])
             .execute()
             .value
         
-        guard let p = profiles.first else {
+        guard let peer = peers.first else {
             throw FriendCollegesError.friendNotFound
         }
-        return ConnectedProfile(from: p)
+        return ConnectedProfile(from: peer)
     }
     
-    /// Fetches the connected user's private colleges if and only if:
-    /// 1. The caller is connected to the friend.
-    /// 2. The friend has `share_my_colleges = true`.
-    ///
-    /// Supabase RLS enforces these exact checks at the database layer as well.
-    static func fetchSharedColleges(for friendId: UUID) async throws -> [PrivateCollege] {
-        // First retrieve and verify the friend's profile privacy status in Swift
-        let friend = try await fetchFriendProfile(friendId: friendId)
-        guard friend.shareMyColleges else {
-            throw FriendCollegesError.sharingDisabled
+    /// Fetches approved, non-sensitive private college metadata via `get_friend_shared_colleges` RPC.
+    /// Notes and requirements are never returned by the database RPC.
+    static func fetchSharedColleges(for friendId: UUID) async throws -> [SharedFriendCollege] {
+        do {
+            let colleges: [SharedFriendCollege] = try await SupabaseManager.client
+                .rpc("get_friend_shared_colleges", params: ["friend_uuid": friendId])
+                .execute()
+                .value
+            return colleges
+        } catch {
+            let msg = error.localizedDescription.uppercased()
+            if msg.contains("NOT_CONNECTED") {
+                throw FriendCollegesError.notConnected
+            }
+            if msg.contains("SHARING_DISABLED") {
+                throw FriendCollegesError.sharingDisabled
+            }
+            if msg.contains("FRIEND_NOT_FOUND") {
+                throw FriendCollegesError.friendNotFound
+            }
+            throw error
         }
-        
-        // Query private_colleges for this friend's user_id.
-        // The RLS policy ("Connected users can view if sharing enabled") ensures
-        // only genuine connected peers with share_my_colleges=true can read these rows.
-        let colleges: [PrivateCollege] = try await SupabaseManager.client
-            .from("private_colleges")
-            .select()
-            .eq("user_id", value: friendId)
-            .order("created_at", ascending: false)
-            .execute()
-            .value
-        
-        return colleges
     }
 }
 
@@ -266,16 +261,14 @@ enum GroupsService {
         return members
     }
     
-    /// Fetches profiles for members of a group to identify them cleanly.
-    static func fetchGroupMemberProfiles(groupId: UUID) async throws -> [Profile] {
+    /// Fetches scoped peer profiles for members of a group via `get_peer_profiles` RPC.
+    static func fetchGroupMemberProfiles(groupId: UUID) async throws -> [PeerProfile] {
         let members = try await fetchGroupMembers(groupId: groupId)
-        let userIds = members.map(\.userId)
+        let userIds = Array(Set(members.map(\.userId)))
         guard !userIds.isEmpty else { return [] }
         
-        let profiles: [Profile] = try await SupabaseManager.client
-            .from("profiles")
-            .select()
-            .in("id", values: userIds)
+        let profiles: [PeerProfile] = try await SupabaseManager.client
+            .rpc("get_peer_profiles", params: ["target_ids": userIds])
             .execute()
             .value
         return profiles
@@ -320,15 +313,21 @@ enum GroupsService {
         return inserted
     }
     
-    // MARK: 7. Update a Group College
+    // MARK: 7. Update a Group College (Mutable fields only)
     static func updateGroupCollege(_ college: GroupCollege) async throws -> GroupCollege {
         guard let id = college.id else {
             throw GroupsServiceError.missingId
         }
         
+        let payload = GroupCollegeMutableUpdate(
+            name: college.name.trimmingCharacters(in: .whitespacesAndNewlines),
+            appOpenDate: college.appOpenDate,
+            appDeadline: college.appDeadline
+        )
+        
         let updated: GroupCollege = try await SupabaseManager.client
             .from("group_colleges")
-            .update(college)
+            .update(payload)
             .eq("id", value: id)
             .select()
             .single()
@@ -372,21 +371,163 @@ enum GroupsService {
     }
     
     // MARK: 10. Save / Update Current User's Own Group College Progress
-    static func saveMyProgress(
+    /// Updates only the user's interest level without clobbering existing status or notes.
+    static func saveMyInterest(
         groupCollegeId: UUID,
-        appStatus: String? = "Not Started",
-        notes: String? = nil,
-        interestLevel: Int? = nil
+        interestLevel: Int?
     ) async throws -> GroupCollegeProgress {
         let userId = try await currentUserId()
+        let now = Date()
+        let interestPayload = GroupInterestUpdatePayload(interestLevel: interestLevel, updatedAt: now)
         
-        let progress = GroupCollegeProgress(
+        let updatedRows: [GroupCollegeProgress] = try await SupabaseManager.client
+            .from("group_college_progress")
+            .update(interestPayload)
+            .eq("group_college_id", value: groupCollegeId)
+            .eq("user_id", value: userId)
+            .select()
+            .execute()
+            .value
+        
+        if let updated = updatedRows.first {
+            return updated
+        }
+        
+        let newRow = GroupCollegeProgress(
+            groupCollegeId: groupCollegeId,
+            userId: userId,
+            appStatus: "Not Started",
+            notes: nil,
+            interestLevel: interestLevel,
+            updatedAt: now
+        )
+        
+        do {
+            let inserted: GroupCollegeProgress = try await SupabaseManager.client
+                .from("group_college_progress")
+                .insert(newRow)
+                .select()
+                .single()
+                .execute()
+                .value
+            return inserted
+        } catch {
+            // Handle concurrent insert race cleanly without wiping app_status/notes
+            let retryRows: [GroupCollegeProgress] = try await SupabaseManager.client
+                .from("group_college_progress")
+                .update(interestPayload)
+                .eq("group_college_id", value: groupCollegeId)
+                .eq("user_id", value: userId)
+                .select()
+                .execute()
+                .value
+            if let retried = retryRows.first {
+                return retried
+            }
+            throw error
+        }
+    }
+    
+    /// Updates only status and notes without clobbering existing interest level.
+    static func saveMyProgressDetails(
+        groupCollegeId: UUID,
+        appStatus: String,
+        notes: String?
+    ) async throws -> GroupCollegeProgress {
+        let userId = try await currentUserId()
+        let now = Date()
+        let statusPayload = GroupStatusNotesUpdatePayload(
+            appStatus: appStatus,
+            notes: notes,
+            updatedAt: now
+        )
+        
+        let updatedRows: [GroupCollegeProgress] = try await SupabaseManager.client
+            .from("group_college_progress")
+            .update(statusPayload)
+            .eq("group_college_id", value: groupCollegeId)
+            .eq("user_id", value: userId)
+            .select()
+            .execute()
+            .value
+        
+        if let updated = updatedRows.first {
+            return updated
+        }
+        
+        let newRow = GroupCollegeProgress(
             groupCollegeId: groupCollegeId,
             userId: userId,
             appStatus: appStatus,
             notes: notes,
+            interestLevel: nil,
+            updatedAt: now
+        )
+        
+        do {
+            let inserted: GroupCollegeProgress = try await SupabaseManager.client
+                .from("group_college_progress")
+                .insert(newRow)
+                .select()
+                .single()
+                .execute()
+                .value
+            return inserted
+        } catch {
+            let retryRows: [GroupCollegeProgress] = try await SupabaseManager.client
+                .from("group_college_progress")
+                .update(statusPayload)
+                .eq("group_college_id", value: groupCollegeId)
+                .eq("user_id", value: userId)
+                .select()
+                .execute()
+                .value
+            if let retried = retryRows.first {
+                return retried
+            }
+            throw error
+        }
+    }
+    
+    /// Preserves existing application status if `appStatus` is omitted (nil).
+    static func saveMyProgress(
+        groupCollegeId: UUID,
+        appStatus: String? = nil,
+        notes: String? = nil,
+        interestLevel: Int? = nil
+    ) async throws -> GroupCollegeProgress {
+        if appStatus == nil && notes == nil {
+            return try await saveMyInterest(groupCollegeId: groupCollegeId, interestLevel: interestLevel)
+        }
+        if let status = appStatus, interestLevel == nil {
+            return try await saveMyProgressDetails(groupCollegeId: groupCollegeId, appStatus: status, notes: notes)
+        }
+        let userId = try await currentUserId()
+        let now = Date()
+        
+        // Preserve existing status if caller omitted appStatus
+        let effectiveStatus: String
+        if let providedStatus = appStatus {
+            effectiveStatus = providedStatus
+        } else {
+            let existing: [GroupCollegeProgress] = try await SupabaseManager.client
+                .from("group_college_progress")
+                .select()
+                .eq("group_college_id", value: groupCollegeId)
+                .eq("user_id", value: userId)
+                .limit(1)
+                .execute()
+                .value
+            effectiveStatus = existing.first?.appStatus ?? "Not Started"
+        }
+        
+        let progress = GroupCollegeProgress(
+            groupCollegeId: groupCollegeId,
+            userId: userId,
+            appStatus: effectiveStatus,
+            notes: notes,
             interestLevel: interestLevel,
-            updatedAt: Date()
+            updatedAt: now
         )
         
         let upserted: GroupCollegeProgress = try await SupabaseManager.client
@@ -469,12 +610,89 @@ enum GroupsService {
     }
 }
 
+private nonisolated struct GroupCollegeMutableUpdate: Encodable, Sendable {
+    let name: String
+    let appOpenDate: Date?
+    let appDeadline: Date?
+    
+    enum CodingKeys: String, CodingKey {
+        case name
+        case appOpenDate = "app_open_date"
+        case appDeadline = "app_deadline"
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        if let appOpenDate {
+            try container.encode(SharedCollegeDateHelper.format(appOpenDate), forKey: .appOpenDate)
+        } else {
+            try container.encodeNil(forKey: .appOpenDate)
+        }
+        if let appDeadline {
+            try container.encode(SharedCollegeDateHelper.format(appDeadline), forKey: .appDeadline)
+        } else {
+            try container.encodeNil(forKey: .appDeadline)
+        }
+    }
+}
+
+private nonisolated struct GroupInterestUpdatePayload: Encodable, Sendable {
+    let interestLevel: Int?
+    let updatedAt: Date
+    
+    enum CodingKeys: String, CodingKey {
+        case interestLevel = "interest_level"
+        case updatedAt = "updated_at"
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if let interestLevel {
+            try container.encode(interestLevel, forKey: .interestLevel)
+        } else {
+            try container.encodeNil(forKey: .interestLevel)
+        }
+        try container.encode(updatedAt, forKey: .updatedAt)
+    }
+}
+
+private nonisolated struct GroupStatusNotesUpdatePayload: Encodable, Sendable {
+    let appStatus: String
+    let notes: String?
+    let updatedAt: Date
+    
+    enum CodingKeys: String, CodingKey {
+        case appStatus = "app_status"
+        case notes
+        case updatedAt = "updated_at"
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(appStatus, forKey: .appStatus)
+        if let notes {
+            try container.encode(notes, forKey: .notes)
+        } else {
+            try container.encodeNil(forKey: .notes)
+        }
+        try container.encode(updatedAt, forKey: .updatedAt)
+    }
+}
+
+private nonisolated struct ConnectionAcceptPayload: Encodable, Sendable {
+    let status: String
+}
+
 // MARK: - Connections View
 
 struct ConnectionsView: View {
     @State private var connections: [Connection] = []
-    @State private var friendProfiles: [UUID: Profile] = [:]
+    @State private var friendProfiles: [UUID: PeerProfile] = [:]
+    @State private var resolvedUserId: UUID?
     @State private var isLoading = false
+    @State private var connectionsErrorMessage: String?
+    @State private var actionInFlightIds: Set<UUID> = []
     @State private var showingAddFriendSheet = false
     
     // Groups state
@@ -484,6 +702,26 @@ struct ConnectionsView: View {
     @State private var groupsErrorMessage: String?
     @State private var showingCreateGroupSheet = false
     @State private var showingJoinGroupSheet = false
+    
+    private var myId: UUID? {
+        AuthViewModel.shared.currentProfile?.id
+            ?? resolvedUserId
+            ?? SupabaseManager.client.auth.currentUser?.id
+    }
+    
+    private var acceptedConnections: [Connection] {
+        connections.filter { $0.isAccepted }
+    }
+    
+    private var incomingRequests: [Connection] {
+        guard let uid = myId else { return [] }
+        return connections.filter { $0.isPending && $0.requestedBy != nil && $0.requestedBy != uid }
+    }
+    
+    private var outgoingRequests: [Connection] {
+        guard let uid = myId else { return [] }
+        return connections.filter { $0.isPending && $0.requestedBy == uid }
+    }
     
     var myFriendCode: String {
         AuthViewModel.shared.currentProfile?.friendCode ?? ""
@@ -566,14 +804,119 @@ struct ConnectionsView: View {
                         .controlSize(.regular)
                     }
                     
-                    if connections.isEmpty && !isLoading {
-                        Text("No connections yet. Add a friend using their Friend Code to start sharing colleges.")
+                    if let connectionsErrorMessage {
+                        Text(connectionsErrorMessage)
+                            .foregroundColor(.red)
+                            .font(.caption)
+                    }
+                    
+                    if !incomingRequests.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Incoming Requests")
+                                .font(.caption)
+                                .fontWeight(.semibold)
+                                .foregroundColor(.secondary)
+                            
+                            ForEach(incomingRequests) { req in
+                                HStack(spacing: 12) {
+                                    Image(systemName: "person.badge.plus")
+                                        .font(.title3)
+                                        .foregroundColor(.accentColor)
+                                    
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(friendDisplayName(for: req))
+                                            .font(.headline)
+                                            .foregroundColor(.primary)
+                                        Text("Wants to connect with you")
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    
+                                    Spacer()
+                                    
+                                    let reqId = req.id ?? UUID()
+                                    let isBusy = actionInFlightIds.contains(reqId)
+                                    
+                                    Button("Decline") {
+                                        Task { await deleteConnection(req) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(isBusy)
+                                    
+                                    Button("Accept") {
+                                        Task { await acceptConnection(req) }
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
+                                    .disabled(isBusy)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(Color(NSColor.windowBackgroundColor).opacity(0.6))
+                                .cornerRadius(8)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .stroke(Color.accentColor.opacity(0.3), lineWidth: 1)
+                                )
+                            }
+                        }
+                    }
+                    
+                    if !outgoingRequests.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Sent Requests")
+                                .font(.caption)
+                                .fontWeight(.semibold)
+                                .foregroundColor(.secondary)
+                            
+                            ForEach(outgoingRequests) { req in
+                                HStack(spacing: 12) {
+                                    Image(systemName: "clock")
+                                        .font(.title3)
+                                        .foregroundColor(.secondary)
+                                    
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(friendDisplayName(for: req))
+                                            .font(.headline)
+                                            .foregroundColor(.primary)
+                                        Text("Pending acceptance")
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    
+                                    Spacer()
+                                    
+                                    let reqId = req.id ?? UUID()
+                                    Button("Cancel Request") {
+                                        Task { await deleteConnection(req) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(actionInFlightIds.contains(reqId))
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(Color(NSColor.windowBackgroundColor).opacity(0.5))
+                                .cornerRadius(8)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .stroke(Color.secondary.opacity(0.22), lineWidth: 1)
+                                )
+                            }
+                        }
+                    }
+                    
+                    if acceptedConnections.isEmpty && !isLoading {
+                        Text(incomingRequests.isEmpty && outgoingRequests.isEmpty
+                             ? "No connections yet. Add a friend using their Friend Code to start sharing colleges."
+                             : "No accepted connections yet.")
                             .foregroundColor(.secondary)
                             .font(.subheadline)
                             .padding(.vertical, 8)
-                    } else {
+                    } else if !acceptedConnections.isEmpty {
                         VStack(spacing: 8) {
-                            ForEach(connections) { conn in
+                            ForEach(acceptedConnections) { conn in
                                 NavigationLink(destination: SharedCollegesView(connection: conn)) {
                                     HStack(spacing: 12) {
                                         Image(systemName: "person.circle.fill")
@@ -584,12 +927,6 @@ struct ConnectionsView: View {
                                             Text(friendDisplayName(for: conn))
                                                 .font(.headline)
                                                 .foregroundColor(.primary)
-                                            
-                                            if let code = friendProfile(for: conn)?.friendCode {
-                                                Text("Code: \(code)")
-                                                    .font(.caption)
-                                                    .foregroundColor(.secondary)
-                                            }
                                         }
                                         
                                         Spacer()
@@ -613,6 +950,11 @@ struct ConnectionsView: View {
                                     )
                                 }
                                 .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button("Remove Connection", role: .destructive) {
+                                        Task { await deleteConnection(conn) }
+                                    }
+                                }
                             }
                         }
                     }
@@ -776,9 +1118,21 @@ struct ConnectionsView: View {
         }
     }
     
+    private func resolveCurrentUserId() async -> UUID? {
+        if let existing = myId {
+            return existing
+        }
+        if let user = try? await SupabaseManager.client.auth.user() {
+            await MainActor.run {
+                self.resolvedUserId = user.id
+            }
+            return user.id
+        }
+        return nil
+    }
+    
     private func userRole(for group: Group) -> String {
-        let myId = AuthViewModel.shared.currentProfile?.id
-        if group.createdBy == myId {
+        if let uid = myId, group.createdBy == uid {
             return "Owner"
         }
         if let gId = group.id, let membership = groupMemberships[gId] {
@@ -792,14 +1146,14 @@ struct ConnectionsView: View {
         groupsErrorMessage = nil
         do {
             let fetched = try await GroupsService.fetchMyGroups()
-            let myId = AuthViewModel.shared.currentProfile?.id
+            let uid = await resolveCurrentUserId()
             
             var membershipMap: [UUID: GroupMember] = [:]
-            if let myId = myId {
+            if let uid {
                 for g in fetched {
                     if let gid = g.id {
-                        let members = try? await GroupsService.fetchGroupMembers(groupId: gid)
-                        if let myMember = members?.first(where: { $0.userId == myId }) {
+                        let members = try await GroupsService.fetchGroupMembers(groupId: gid)
+                        if let myMember = members.first(where: { $0.userId == uid }) {
                             membershipMap[gid] = myMember
                         }
                     }
@@ -819,57 +1173,120 @@ struct ConnectionsView: View {
         }
     }
     
-    private func friendProfile(for conn: Connection) -> Profile? {
-        let myId = AuthViewModel.shared.currentProfile?.id
-        let friendId = conn.user1Id == myId ? conn.user2Id : conn.user1Id
+    private func friendProfile(for conn: Connection) -> PeerProfile? {
+        guard let uid = myId else { return nil }
+        let friendId = conn.user1Id == uid ? conn.user2Id : conn.user1Id
         return friendProfiles[friendId]
     }
     
     private func friendDisplayName(for conn: Connection) -> String {
         if let profile = friendProfile(for: conn) {
-            if let username = profile.username, !username.isEmpty {
-                return username
+            if let username = profile.username, !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return "@\(username)"
             }
-            if let name = profile.displayName, !name.isEmpty, !name.contains("@") {
+            if let name = profile.displayName, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !name.contains("@") {
                 return name
             }
-            return "Friend (\(profile.friendCode))"
         }
-        return "Connection \(conn.id?.uuidString.prefix(8) ?? "")"
+        return "Connected Friend"
+    }
+    
+    private func acceptConnection(_ conn: Connection) async {
+        guard let cid = conn.id else { return }
+        actionInFlightIds.insert(cid)
+        connectionsErrorMessage = nil
+        defer { actionInFlightIds.remove(cid) }
+        
+        do {
+            let updated: Connection = try await SupabaseManager.client
+                .from("connections")
+                .update(ConnectionAcceptPayload(status: "accepted"))
+                .eq("id", value: cid)
+                .select()
+                .single()
+                .execute()
+                .value
+            
+            await MainActor.run {
+                if let idx = connections.firstIndex(where: { $0.id == cid }) {
+                    connections[idx] = updated
+                }
+            }
+            await fetchConnections()
+        } catch {
+            await MainActor.run {
+                connectionsErrorMessage = "Failed to accept request: \(error.localizedDescription)"
+            }
+        }
+    }
+    
+    private func deleteConnection(_ conn: Connection) async {
+        guard let cid = conn.id else { return }
+        actionInFlightIds.insert(cid)
+        connectionsErrorMessage = nil
+        defer { actionInFlightIds.remove(cid) }
+        
+        do {
+            try await SupabaseManager.client
+                .from("connections")
+                .delete()
+                .eq("id", value: cid)
+                .execute()
+            
+            await MainActor.run {
+                connections.removeAll { $0.id == cid }
+            }
+        } catch {
+            await MainActor.run {
+                connectionsErrorMessage = "Failed to update connection: \(error.localizedDescription)"
+            }
+        }
     }
     
     private func fetchConnections() async {
         isLoading = true
+        connectionsErrorMessage = nil
         do {
-            connections = try await SupabaseManager.client
+            guard let uid = await resolveCurrentUserId() else {
+                throw NSError(
+                    domain: "Connections",
+                    code: 401,
+                    userInfo: [NSLocalizedDescriptionKey: "Unable to verify your signed-in account."]
+                )
+            }
+            
+            let fetchedConnections: [Connection] = try await SupabaseManager.client
                 .from("connections")
                 .select()
+                .or("user1_id.eq.\(uid.uuidString),user2_id.eq.\(uid.uuidString)")
+                .order("created_at", ascending: false)
                 .execute()
                 .value
             
-            let myId = AuthViewModel.shared.currentProfile?.id
-            var friendIds: [UUID] = []
-            for c in connections {
-                let fId = c.user1Id == myId ? c.user2Id : c.user1Id
-                friendIds.append(fId)
-            }
+            let friendIds = Array(Set(fetchedConnections.map { c in
+                c.user1Id == uid ? c.user2Id : c.user1Id
+            }))
             
+            var updatedProfiles: [UUID: PeerProfile] = [:]
             if !friendIds.isEmpty {
-                let profiles: [Profile] = try await SupabaseManager.client
-                    .from("profiles")
-                    .select()
-                    .in("id", values: friendIds)
+                let profiles: [PeerProfile] = try await SupabaseManager.client
+                    .rpc("get_peer_profiles", params: ["target_ids": friendIds])
                     .execute()
                     .value
-                
-                await MainActor.run {
-                    for p in profiles {
-                        friendProfiles[p.id] = p
-                    }
+                for p in profiles {
+                    updatedProfiles[p.id] = p
                 }
+            }
+            
+            await MainActor.run {
+                self.connections = fetchedConnections
+                self.friendProfiles = updatedProfiles
             }
         } catch {
             print("Error fetching connections: \(error)")
+            await MainActor.run {
+                self.connectionsErrorMessage = "Failed to load connections: \(error.localizedDescription)"
+            }
         }
         isLoading = false
     }
@@ -953,41 +1370,18 @@ struct AddFriendSheet: View {
         let trimmedCode = friendCode.trimmingCharacters(in: .whitespacesAndNewlines)
         
         do {
-            let friendProfilesFound: [Profile] = try await SupabaseManager.client
-                .from("profiles")
-                .select()
-                .eq("friend_code", value: trimmedCode)
+            let rows: [Connection] = try await SupabaseManager.client
+                .rpc("request_connection_by_friend_code", params: ["code_input": trimmedCode])
                 .execute()
                 .value
             
-            guard let friend = friendProfilesFound.first else {
+            guard rows.first != nil else {
                 await MainActor.run {
-                    self.errorMessage = "Couldn't add friend. Check the friend code and try again."
+                    self.errorMessage = "Couldn't send connection request. Please try again."
                     self.isSubmitting = false
                 }
                 return
             }
-            
-            let myId = AuthViewModel.shared.currentProfile?.id
-            guard let myId = myId, myId != friend.id else {
-                await MainActor.run {
-                    self.errorMessage = "You cannot connect with your own friend code."
-                    self.isSubmitting = false
-                }
-                return
-            }
-            
-            let user1 = myId.uuidString < friend.id.uuidString ? myId : friend.id
-            let user2 = myId.uuidString < friend.id.uuidString ? friend.id : myId
-            
-            let newConn = Connection(user1Id: user1, user2Id: user2)
-            let _: Connection = try await SupabaseManager.client
-                .from("connections")
-                .insert(newConn)
-                .select()
-                .single()
-                .execute()
-                .value
             
             await onConnected()
             await MainActor.run {
@@ -995,8 +1389,19 @@ struct AddFriendSheet: View {
                 dismiss()
             }
         } catch {
+            let raw = error.localizedDescription.uppercased()
+            let friendly: String
+            if raw.contains("SELF_CONNECTION_NOT_ALLOWED") {
+                friendly = "You cannot connect with your own friend code."
+            } else if raw.contains("ALREADY_CONNECTED") {
+                friendly = "You are already connected with this user."
+            } else if raw.contains("INVALID_FRIEND_CODE") {
+                friendly = "Couldn't add friend. Check the friend code and try again."
+            } else {
+                friendly = "Couldn't send friend request: \(error.localizedDescription)"
+            }
             await MainActor.run {
-                self.errorMessage = "Couldn't add friend. Check the friend code and try again."
+                self.errorMessage = friendly
                 self.isSubmitting = false
             }
         }
@@ -1251,7 +1656,7 @@ struct GroupDetailView: View {
     @State private var progressList: [GroupCollegeProgress] = []
     @State private var votesList: [GroupCollegeVote] = []
     @State private var groupMembers: [GroupMember] = []
-    @State private var memberProfiles: [Profile] = []
+    @State private var memberProfiles: [PeerProfile] = []
     @State private var myColleges: [PrivateCollege] = []
     
     @State private var showingAddCollegeSheet = false
@@ -1261,6 +1666,7 @@ struct GroupDetailView: View {
     @State private var collegeToDelete: GroupCollege?
     @State private var showingDeleteConfirm = false
     @State private var isLoading = false
+    @State private var isRemovedFromGroup = false
     @State private var errorMessage: String?
     @State private var copiedCode = false
     
@@ -1269,11 +1675,12 @@ struct GroupDetailView: View {
     @State private var voteVersions: [UUID: Int] = [:]
     @State private var isVoteInFlight: [UUID: Bool] = [:]
     
+    @State private var resolvedUserId: UUID?
+    
     var myId: UUID? {
-        if let id = AuthViewModel.shared.currentProfile?.id {
-            return id
-        }
-        return SupabaseManager.client.auth.currentUser?.id
+        AuthViewModel.shared.currentProfile?.id
+            ?? resolvedUserId
+            ?? SupabaseManager.client.auth.currentUser?.id
     }
     
     var body: some View {
@@ -1388,6 +1795,7 @@ struct GroupDetailView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
+                    .disabled(isRemovedFromGroup)
                     .padding(.top, 4)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1401,7 +1809,8 @@ struct GroupDetailView: View {
                             allProgressForCollege: getAllProgress(for: college),
                             votesForCollege: getVotes(for: college),
                             myVoteValue: getMyVoteValue(for: college),
-                            isVoteDisabled: isVoteInFlight[college.id ?? UUID()] == true,
+                            isVoteDisabled: isRemovedFromGroup || isVoteInFlight[college.id ?? UUID()] == true,
+                            isReadOnly: isRemovedFromGroup,
                             onSelectMyInterest: { col, level in
                                 setMyInterestOptimistic(for: col, interestLevel: level)
                             },
@@ -1434,6 +1843,7 @@ struct GroupDetailView: View {
                 } label: {
                     Label("Add College", systemImage: "plus")
                 }
+                .disabled(isRemovedFromGroup)
             }
             ToolbarItem(placement: .automatic) {
                 Button {
@@ -1500,18 +1910,36 @@ struct GroupDetailView: View {
     
     // MARK: - Data Operations
     
+    private func resolveCurrentUserId() async throws -> UUID {
+        if let existing = myId {
+            return existing
+        }
+        let uid = try await GroupsService.currentUserId()
+        await MainActor.run {
+            self.resolvedUserId = uid
+        }
+        return uid
+    }
+    
     private func fetchAllGroupData() async {
-        guard let gid = group.id else { return }
+        guard let gid = group.id else {
+            await MainActor.run {
+                self.errorMessage = "Group ID is missing."
+            }
+            return
+        }
         isLoading = true
         errorMessage = nil
         do {
+            let currentUid = try? await resolveCurrentUserId()
+            
             // 1. Colleges
             let fetchedColleges = try await GroupsService.fetchGroupColleges(groupId: gid)
             let collegeIds = fetchedColleges.compactMap(\.id)
             
-            // 2. Members & Profiles
+            // 2. Members & Scoped Profiles
             let fetchedMembers = try await GroupsService.fetchGroupMembers(groupId: gid)
-            let fetchedProfiles = (try? await GroupsService.fetchGroupMemberProfiles(groupId: gid)) ?? []
+            let fetchedProfiles = try await GroupsService.fetchGroupMemberProfiles(groupId: gid)
             
             // 3. Progress for all group colleges
             let fetchedProgress = try await GroupsService.fetchProgressForColleges(collegeIds: collegeIds)
@@ -1519,12 +1947,20 @@ struct GroupDetailView: View {
             // 4. Votes for all group colleges
             let fetchedVotes = try await GroupsService.fetchVotesForColleges(collegeIds: collegeIds)
             
+            let removed = currentUid.map { uid in
+                !fetchedMembers.contains(where: { $0.userId == uid })
+            } ?? false
+            
             await MainActor.run {
                 self.groupColleges = fetchedColleges
                 self.groupMembers = fetchedMembers
                 self.memberProfiles = fetchedProfiles
                 self.progressList = fetchedProgress
                 self.votesList = fetchedVotes
+                self.isRemovedFromGroup = removed
+                if removed {
+                    self.errorMessage = "You are no longer a member of this group."
+                }
                 self.isLoading = false
             }
         } catch {
@@ -1537,9 +1973,11 @@ struct GroupDetailView: View {
     
     private func fetchMyPrivateColleges() async {
         do {
+            let uid = try await resolveCurrentUserId()
             let priv: [PrivateCollege] = try await SupabaseManager.client
                 .from("private_colleges")
                 .select()
+                .eq("user_id", value: uid)
                 .order("name", ascending: true)
                 .execute()
                 .value
@@ -1552,7 +1990,9 @@ struct GroupDetailView: View {
     }
     
     private func addGroupCollege(name: String, openDate: Date?, deadline: Date?) async throws {
-        guard let gid = group.id else { return }
+        guard let gid = group.id else {
+            throw GroupsServiceError.missingId
+        }
         let inserted = try await GroupsService.addGroupCollege(
             groupId: gid,
             name: name,
@@ -1567,7 +2007,12 @@ struct GroupDetailView: View {
     }
     
     private func deleteGroupCollege(_ college: GroupCollege) async {
-        guard let id = college.id else { return }
+        guard let id = college.id else {
+            await MainActor.run {
+                self.errorMessage = "Failed to remove college: missing ID."
+            }
+            return
+        }
         do {
             try await GroupsService.deleteGroupCollege(id: id)
             await MainActor.run {
@@ -1605,46 +2050,51 @@ struct GroupDetailView: View {
     }
     
     private func setMyInterestOptimistic(for college: GroupCollege, interestLevel: Int) {
-        guard let cid = college.id, let uid = myId else { return }
+        guard !isRemovedFromGroup else {
+            self.errorMessage = "You are no longer a member of this group."
+            return
+        }
+        guard let cid = college.id, let uid = myId else {
+            self.errorMessage = "Unable to update interest right now."
+            return
+        }
         
         // Track request version for race condition protection
         let nextVersion = (interestVersions[cid] ?? 0) + 1
         interestVersions[cid] = nextVersion
         
         let previousProg = getMyProgress(for: college)
-        let newLevel: Int? = (previousProg?.interestLevel == interestLevel) ? nil : interestLevel
-        let status = previousProg?.appStatus ?? "Not Started"
-        let notes = previousProg?.notes
+        let previousInterestLevel = previousProg?.interestLevel
+        let newLevel: Int? = (previousInterestLevel == interestLevel) ? nil : interestLevel
         
-        // 1. Optimistically update local progressList immediately
-        let optimisticProg = GroupCollegeProgress(
-            groupCollegeId: cid,
-            userId: uid,
-            appStatus: status,
-            notes: notes,
-            interestLevel: newLevel,
-            updatedAt: Date()
-        )
+        // 1. Optimistically update ONLY interestLevel in local progressList immediately
         if let idx = self.progressList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == uid }) {
-            self.progressList[idx] = optimisticProg
+            self.progressList[idx].interestLevel = newLevel
+            self.progressList[idx].updatedAt = Date()
         } else {
+            let optimisticProg = GroupCollegeProgress(
+                groupCollegeId: cid,
+                userId: uid,
+                appStatus: "Not Started",
+                notes: nil,
+                interestLevel: newLevel,
+                updatedAt: Date()
+            )
             self.progressList.append(optimisticProg)
         }
         
-        // 2. Perform Supabase request asynchronously in the background
+        // 2. Perform Supabase request updating ONLY interest_level
         Task {
             do {
-                let updated = try await GroupsService.saveMyProgress(
+                let updated = try await GroupsService.saveMyInterest(
                     groupCollegeId: cid,
-                    appStatus: status,
-                    notes: notes,
                     interestLevel: newLevel
                 )
                 await MainActor.run {
-                    // Only apply if this is still the latest request for this college
                     if self.interestVersions[cid] == nextVersion {
                         if let idx = self.progressList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == uid }) {
-                            self.progressList[idx] = updated
+                            self.progressList[idx].interestLevel = updated.interestLevel
+                            self.progressList[idx].updatedAt = updated.updatedAt
                         } else {
                             self.progressList.append(updated)
                         }
@@ -1652,18 +2102,12 @@ struct GroupDetailView: View {
                 }
             } catch {
                 await MainActor.run {
-                    // Only rollback if no newer action superseded this one
                     if self.interestVersions[cid] == nextVersion {
-                        if let prev = previousProg {
-                            if let idx = self.progressList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == uid }) {
-                                self.progressList[idx] = prev
-                            } else {
-                                self.progressList.append(prev)
-                            }
-                        } else {
-                            self.progressList.removeAll(where: { $0.groupCollegeId == cid && $0.userId == uid })
+                        // Roll back ONLY interestLevel so concurrent status/notes updates are preserved
+                        if let idx = self.progressList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == uid }) {
+                            self.progressList[idx].interestLevel = previousInterestLevel
                         }
-                        self.errorMessage = "Couldn't update your interest. Please try again later."
+                        self.errorMessage = "Couldn't update your interest: \(error.localizedDescription)"
                     }
                 }
             }
@@ -1671,18 +2115,23 @@ struct GroupDetailView: View {
     }
     
     private func saveMyProgress(for college: GroupCollege, status: String, notes: String?) async throws {
-        guard let cid = college.id else { return }
-        let currentProg = getMyProgress(for: college)
+        guard !isRemovedFromGroup else {
+            throw NSError(domain: "GroupDetailView", code: 403, userInfo: [NSLocalizedDescriptionKey: "You are no longer a member of this group."])
+        }
+        guard let cid = college.id else {
+            throw GroupsServiceError.missingId
+        }
         
-        let updated = try await GroupsService.saveMyProgress(
+        let updated = try await GroupsService.saveMyProgressDetails(
             groupCollegeId: cid,
             appStatus: status,
-            notes: notes,
-            interestLevel: currentProg?.interestLevel
+            notes: notes
         )
         await MainActor.run {
             if let idx = self.progressList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == updated.userId }) {
-                self.progressList[idx] = updated
+                self.progressList[idx].appStatus = updated.appStatus
+                self.progressList[idx].notes = updated.notes
+                self.progressList[idx].updatedAt = updated.updatedAt
             } else {
                 self.progressList.append(updated)
             }
@@ -1690,7 +2139,14 @@ struct GroupDetailView: View {
     }
     
     private func handleVoteOptimistic(for college: GroupCollege, targetVote: Int) {
-        guard let cid = college.id, let uid = myId else { return }
+        guard !isRemovedFromGroup else {
+            self.errorMessage = "You are no longer a member of this group."
+            return
+        }
+        guard let cid = college.id, let uid = myId else {
+            self.errorMessage = "Unable to update your vote right now."
+            return
+        }
         
         // Guard against double taps while request is being processed
         guard isVoteInFlight[cid] != true else { return }
@@ -1699,12 +2155,11 @@ struct GroupDetailView: View {
         let nextVersion = (voteVersions[cid] ?? 0) + 1
         voteVersions[cid] = nextVersion
         
-        let previousVotesSnapshot = self.votesList
-        let currentVote = getMyVoteValue(for: college)
+        let previousVoteForCollege = self.votesList.first(where: { $0.groupCollegeId == cid && $0.userId == uid })
+        let currentVote = previousVoteForCollege?.voteValue
         
-        // 1. Optimistically update local votesList immediately
+        // 1. Optimistically update local votesList for this college & user only
         if currentVote == targetVote {
-            // Tapping active vote removes it immediately
             self.votesList.removeAll(where: { $0.groupCollegeId == cid && $0.userId == uid })
         } else {
             let optimisticVote = GroupCollegeVote(
@@ -1748,9 +2203,12 @@ struct GroupDetailView: View {
                 await MainActor.run {
                     self.isVoteInFlight[cid] = false
                     if self.voteVersions[cid] == nextVersion {
-                        // Rollback to previous votes snapshot
-                        self.votesList = previousVotesSnapshot
-                        self.errorMessage = "Couldn't update your vote. Please try again later."
+                        // Roll back ONLY this college's vote for this user so concurrent votes on other colleges remain intact
+                        self.votesList.removeAll(where: { $0.groupCollegeId == cid && $0.userId == uid })
+                        if let previousVoteForCollege {
+                            self.votesList.append(previousVoteForCollege)
+                        }
+                        self.errorMessage = "Couldn't update your vote: \(error.localizedDescription)"
                     }
                 }
             }
@@ -1767,6 +2225,7 @@ struct GroupCollegeCardView: View {
     let votesForCollege: [GroupCollegeVote]
     let myVoteValue: Int?
     var isVoteDisabled: Bool = false
+    var isReadOnly: Bool = false
     
     var onSelectMyInterest: (GroupCollege, Int) -> Void
     var onEditMyProgress: (GroupCollege) -> Void
@@ -1930,6 +2389,7 @@ struct GroupCollegeCardView: View {
                         .foregroundColor(.secondary.opacity(0.6))
                 }
                 .buttonStyle(.plain)
+                .disabled(isReadOnly)
                 .help("Remove from group")
             }
             
@@ -1963,6 +2423,7 @@ struct GroupCollegeCardView: View {
                             .cornerRadius(4)
                         }
                         .buttonStyle(.plain)
+                        .disabled(isReadOnly)
                         .help("Update your status and notes")
                     }
                     
@@ -1986,7 +2447,7 @@ struct GroupCollegeCardView: View {
                         
                         PersonalInterestSelectorView(
                             interestLevel: myProgress?.interestLevel,
-                            isInteractive: true,
+                            isInteractive: !isReadOnly,
                             onSelect: { level in
                                 onSelectMyInterest(college, level)
                             }
@@ -2273,22 +2734,14 @@ struct EditGroupProgressSheet: View {
 struct ViewGroupInterestProgressSheet: View {
     let collegeName: String
     let members: [GroupMember]
-    let profiles: [Profile]
+    let profiles: [PeerProfile]
     let progressList: [GroupCollegeProgress]
     
     @Environment(\.dismiss) private var dismiss
     
     private func displayName(for userId: UUID) -> String {
         if let p = profiles.first(where: { $0.id == userId }) {
-            if let user = p.username, !user.trimmingCharacters(in: .whitespaces).isEmpty {
-                return user
-            }
-            if let name = p.displayName, !name.trimmingCharacters(in: .whitespaces).isEmpty, !name.contains("@") {
-                return name
-            }
-            if !p.friendCode.isEmpty {
-                return "Member (\(p.friendCode))"
-            }
+            return p.preferredName
         }
         return "Member"
     }
@@ -2407,17 +2860,18 @@ struct ViewGroupInterestProgressSheet: View {
 struct ViewGroupMembersSheet: View {
     let group: Group
     let initialMembers: [GroupMember]
-    let initialProfiles: [Profile]
+    let initialProfiles: [PeerProfile]
     
     @State private var members: [GroupMember]
-    @State private var profiles: [Profile]
+    @State private var profiles: [PeerProfile]
     @State private var isLoading = false
+    @State private var errorMessage: String?
     @State private var selectedMemberForProfile: GroupMember?
     @State private var searchText = ""
     
     @Environment(\.dismiss) private var dismiss
     
-    init(group: Group, members: [GroupMember], profiles: [Profile]) {
+    init(group: Group, members: [GroupMember], profiles: [PeerProfile]) {
         self.group = group
         self.initialMembers = members
         self.initialProfiles = profiles
@@ -2425,7 +2879,7 @@ struct ViewGroupMembersSheet: View {
         _profiles = State(initialValue: profiles)
     }
     
-    private func profile(for userId: UUID) -> Profile? {
+    private func profile(for userId: UUID) -> PeerProfile? {
         profiles.first(where: { $0.id == userId })
     }
     
@@ -2436,9 +2890,6 @@ struct ViewGroupMembersSheet: View {
             }
             if let name = p.displayName, !name.trimmingCharacters(in: .whitespaces).isEmpty, !name.contains("@") {
                 return name
-            }
-            if !p.friendCode.isEmpty {
-                return "Member (\(p.friendCode))"
             }
         }
         return "Member"
@@ -2463,8 +2914,7 @@ struct ViewGroupMembersSheet: View {
         return members.filter { member in
             let name = memberDisplayName(for: member).lowercased()
             let role = member.role.lowercased()
-            let code = profile(for: member.userId)?.friendCode.lowercased() ?? ""
-            return name.contains(trimmed) || role.contains(trimmed) || code.contains(trimmed)
+            return name.contains(trimmed) || role.contains(trimmed)
         }
     }
     
@@ -2488,6 +2938,20 @@ struct ViewGroupMembersSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background(Color(NSColor.controlBackgroundColor))
+                
+                if let errorMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundColor(.orange)
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color.orange.opacity(0.12))
+                }
                 
                 Divider()
                 
@@ -2536,8 +3000,12 @@ struct ViewGroupMembersSheet: View {
                                                     .clipShape(Capsule())
                                             }
                                             
-                                            if let code = profile(for: member.userId)?.friendCode, !code.isEmpty {
-                                                Text("Friend Code: \(code)")
+                                            if let displayName = profile(for: member.userId)?.displayName,
+                                               !displayName.trimmingCharacters(in: .whitespaces).isEmpty,
+                                               !displayName.contains("@"),
+                                               profile(for: member.userId)?.username != nil,
+                                               displayName != profile(for: member.userId)?.username {
+                                                Text(displayName)
                                                     .font(.caption)
                                                     .foregroundColor(.secondary)
                                             }
@@ -2577,16 +3045,20 @@ struct ViewGroupMembersSheet: View {
             .task {
                 if let gid = group.id, (members.isEmpty || profiles.isEmpty) {
                     isLoading = true
-                    let fetchedMembers = (try? await GroupsService.fetchGroupMembers(groupId: gid)) ?? []
-                    let fetchedProfiles = (try? await GroupsService.fetchGroupMemberProfiles(groupId: gid)) ?? []
-                    await MainActor.run {
-                        if !fetchedMembers.isEmpty {
+                    errorMessage = nil
+                    do {
+                        let fetchedMembers = try await GroupsService.fetchGroupMembers(groupId: gid)
+                        let fetchedProfiles = try await GroupsService.fetchGroupMemberProfiles(groupId: gid)
+                        await MainActor.run {
                             self.members = fetchedMembers
-                        }
-                        if !fetchedProfiles.isEmpty {
                             self.profiles = fetchedProfiles
+                            self.isLoading = false
                         }
-                        self.isLoading = false
+                    } catch {
+                        await MainActor.run {
+                            self.errorMessage = "Failed to load group members: \(error.localizedDescription)"
+                            self.isLoading = false
+                        }
                     }
                 }
             }
@@ -2733,8 +3205,9 @@ struct SharedCollegesView: View {
     @State private var sharedColleges: [SharedCollege] = []
     @State private var progressList: [SharedCollegeProgress] = []
     @State private var votesList: [Vote] = []
-    @State private var friendProfile: Profile?
+    @State private var friendProfile: PeerProfile?
     @State private var myColleges: [PrivateCollege] = []
+    @State private var resolvedUserId: UUID?
     
     @State private var showingAddCollegeSheet = false
     @State private var showingFriendProfileSheet = false
@@ -2749,10 +3222,9 @@ struct SharedCollegesView: View {
     @State private var interestVersions: [UUID: Int] = [:]
     
     var myId: UUID? {
-        if let id = AuthViewModel.shared.currentProfile?.id {
-            return id
-        }
-        return SupabaseManager.client.auth.currentUser?.id
+        AuthViewModel.shared.currentProfile?.id
+            ?? resolvedUserId
+            ?? SupabaseManager.client.auth.currentUser?.id
     }
     
     var friendId: UUID? {
@@ -2761,14 +3233,11 @@ struct SharedCollegesView: View {
     }
     
     var friendDisplayName: String {
-        if let username = friendProfile?.username, !username.isEmpty {
+        if let username = friendProfile?.username, !username.trimmingCharacters(in: .whitespaces).isEmpty {
             return username
         }
-        if let name = friendProfile?.displayName, !name.isEmpty, !name.contains("@") {
+        if let name = friendProfile?.displayName, !name.trimmingCharacters(in: .whitespaces).isEmpty, !name.contains("@") {
             return name
-        }
-        if let code = friendProfile?.friendCode, !code.isEmpty {
-            return "Friend (\(code))"
         }
         return "Friend"
     }
@@ -2797,8 +3266,8 @@ struct SharedCollegesView: View {
                             .clipShape(Capsule())
                     }
                     
-                    if let code = friendProfile?.friendCode, !code.isEmpty {
-                        Text("Friend Code: \(code)")
+                    if let username = friendProfile?.username, !username.isEmpty {
+                        Text("@\(username)")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -2914,8 +3383,9 @@ struct SharedCollegesView: View {
             }
         }
         .task {
-            await fetchFriendProfile()
+            _ = try? await resolveCurrentUserId()
             await fetchSharedCollegesData()
+            await fetchFriendProfile()
             await fetchMyPrivateColleges()
         }
         .sheet(isPresented: $showingAddCollegeSheet) {
@@ -2971,13 +3441,22 @@ struct SharedCollegesView: View {
     
     // MARK: - API Calls
     
+    private func resolveCurrentUserId() async throws -> UUID {
+        if let existing = myId {
+            return existing
+        }
+        let uid = try await GroupsService.currentUserId()
+        await MainActor.run {
+            self.resolvedUserId = uid
+        }
+        return uid
+    }
+    
     private func fetchFriendProfile() async {
         guard let fId = friendId else { return }
         do {
-            let profiles: [Profile] = try await SupabaseManager.client
-                .from("profiles")
-                .select()
-                .eq("id", value: fId)
+            let profiles: [PeerProfile] = try await SupabaseManager.client
+                .rpc("get_peer_profiles", params: ["target_ids": [fId]])
                 .execute()
                 .value
             
@@ -2986,14 +3465,21 @@ struct SharedCollegesView: View {
             }
         } catch {
             print("Error fetching friend profile: \(error)")
+            await MainActor.run {
+                if self.errorMessage == nil {
+                    self.errorMessage = "Could not load friend profile: \(error.localizedDescription)"
+                }
+            }
         }
     }
     
     private func fetchMyPrivateColleges() async {
         do {
+            let uid = try await resolveCurrentUserId()
             let priv: [PrivateCollege] = try await SupabaseManager.client
                 .from("private_colleges")
                 .select()
+                .eq("user_id", value: uid)
                 .order("name", ascending: true)
                 .execute()
                 .value
@@ -3006,7 +3492,12 @@ struct SharedCollegesView: View {
     }
     
     private func fetchSharedCollegesData() async {
-        guard let cid = connection.id else { return }
+        guard let cid = connection.id else {
+            await MainActor.run {
+                self.errorMessage = "Connection ID is missing."
+            }
+            return
+        }
         isLoading = true
         errorMessage = nil
         
@@ -3020,19 +3511,29 @@ struct SharedCollegesView: View {
                 .execute()
                 .value
             
-            // 2. Fetch all progress entries
-            let fetchedProgress: [SharedCollegeProgress] = try await SupabaseManager.client
-                .from("shared_college_progress")
-                .select()
-                .execute()
-                .value
+            let scIds = fetchedColleges.compactMap(\.id)
             
-            // 3. Keep votes fetched for backwards compatibility/group support
-            let fetchedVotes: [Vote] = try await SupabaseManager.client
-                .from("votes")
-                .select()
-                .execute()
-                .value
+            // 2. Fetch progress entries scoped to this connection's shared colleges
+            let fetchedProgress: [SharedCollegeProgress]
+            let fetchedVotes: [Vote]
+            if scIds.isEmpty {
+                fetchedProgress = []
+                fetchedVotes = []
+            } else {
+                fetchedProgress = try await SupabaseManager.client
+                    .from("shared_college_progress")
+                    .select()
+                    .in("shared_college_id", values: scIds)
+                    .execute()
+                    .value
+                
+                fetchedVotes = try await SupabaseManager.client
+                    .from("votes")
+                    .select()
+                    .in("shared_college_id", values: scIds)
+                    .execute()
+                    .value
+            }
             
             await MainActor.run {
                 self.sharedColleges = fetchedColleges
@@ -3050,7 +3551,10 @@ struct SharedCollegesView: View {
     }
     
     private func addSharedCollege(name: String, openDate: Date?, deadline: Date?, initialStatus: String, initialNotes: String?) async throws {
-        guard let cid = connection.id, let uid = myId else { return }
+        guard let cid = connection.id else {
+            throw GroupsServiceError.missingId
+        }
+        let uid = try await resolveCurrentUserId()
         
         let formattedName = SharedCollege.formatName(title: name, openDate: openDate, deadline: deadline)
         let newSC = SharedCollege(connectionId: cid, name: formattedName, addedBy: uid)
@@ -3063,19 +3567,46 @@ struct SharedCollegesView: View {
             .execute()
             .value
         
-        // Save initial progress if provided
+        // Save initial progress with compensating rollback if progress insert fails
         if let scId = inserted.id {
             let payload = SharedCollegeProgress.formatPayload(status: initialStatus, notes: initialNotes)
             let initialProg = SharedCollegeProgress(sharedCollegeId: scId, userId: uid, appStatus: payload, interestLevel: nil)
             
-            _ = try await SupabaseManager.client
-                .from("shared_college_progress")
-                .upsert(initialProg)
-                .execute()
-            
-            await MainActor.run {
-                self.progressList.removeAll(where: { $0.sharedCollegeId == scId && $0.userId == uid })
-                self.progressList.append(initialProg)
+            do {
+                _ = try await SupabaseManager.client
+                    .from("shared_college_progress")
+                    .upsert(initialProg, onConflict: "shared_college_id,user_id")
+                    .execute()
+                
+                await MainActor.run {
+                    self.progressList.removeAll(where: { $0.sharedCollegeId == scId && $0.userId == uid })
+                    self.progressList.append(initialProg)
+                }
+            } catch let progressError {
+                // Attempt compensating delete of the newly created shared_colleges row
+                do {
+                    try await SupabaseManager.client
+                        .from("shared_colleges")
+                        .delete()
+                        .eq("id", value: scId)
+                        .execute()
+                } catch {
+                    // Compensating delete failed: keep the created college visible so user does not hit duplicates
+                    await MainActor.run {
+                        if !self.sharedColleges.contains(where: { $0.id == scId }) {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                self.sharedColleges.insert(inserted, at: 0)
+                            }
+                        }
+                        self.errorMessage = "College was added, but initial progress failed to save. Update progress on the card."
+                    }
+                    throw NSError(
+                        domain: "SharedColleges",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "College was created, but initial progress could not be saved (\(progressError.localizedDescription)). Please update progress on the card."]
+                    )
+                }
+                throw progressError
             }
         }
         
@@ -3087,60 +3618,150 @@ struct SharedCollegesView: View {
     }
     
     private func saveMyProgress(for college: SharedCollege, status: String, notes: String?) async throws {
-        guard let cid = college.id, let uid = myId else { return }
+        guard let cid = college.id else {
+            throw GroupsServiceError.missingId
+        }
+        let uid = try await resolveCurrentUserId()
         
-        let existingProg = progressList.first(where: { $0.sharedCollegeId == cid && $0.userId == uid })
         let payload = SharedCollegeProgress.formatPayload(status: status, notes: notes)
-        let prog = SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: payload, interestLevel: existingProg?.interestLevel)
+        let statusUpdate = SharedStatusUpdatePayload(appStatus: payload)
         
-        try await SupabaseManager.client
+        let updatedRows: [SharedCollegeProgress] = try await SupabaseManager.client
             .from("shared_college_progress")
-            .upsert(prog)
+            .update(statusUpdate)
+            .eq("shared_college_id", value: cid)
+            .eq("user_id", value: uid)
+            .select()
             .execute()
+            .value
+        
+        let saved: SharedCollegeProgress
+        if let updated = updatedRows.first {
+            saved = updated
+        } else {
+            let existingInterest = progressList.first(where: { $0.sharedCollegeId == cid && $0.userId == uid })?.interestLevel
+            let newRow = SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: payload, interestLevel: existingInterest)
+            do {
+                saved = try await SupabaseManager.client
+                    .from("shared_college_progress")
+                    .insert(newRow)
+                    .select()
+                    .single()
+                    .execute()
+                    .value
+            } catch {
+                let retryRows: [SharedCollegeProgress] = try await SupabaseManager.client
+                    .from("shared_college_progress")
+                    .update(statusUpdate)
+                    .eq("shared_college_id", value: cid)
+                    .eq("user_id", value: uid)
+                    .select()
+                    .execute()
+                    .value
+                if let retried = retryRows.first {
+                    saved = retried
+                } else {
+                    throw error
+                }
+            }
+        }
         
         await MainActor.run {
-            self.progressList.removeAll(where: { $0.sharedCollegeId == cid && $0.userId == uid })
-            self.progressList.append(prog)
+            if let idx = self.progressList.firstIndex(where: { $0.sharedCollegeId == cid && $0.userId == uid }) {
+                self.progressList[idx].appStatus = saved.appStatus
+            } else {
+                self.progressList.append(saved)
+            }
         }
     }
     
     private func setMyInterestOptimistic(for college: SharedCollege, interestLevel: Int) {
-        guard let cid = college.id, let uid = myId else { return }
+        guard let cid = college.id, let uid = myId else {
+            self.errorMessage = "Unable to update your interest right now."
+            return
+        }
         
         let nextVersion = (interestVersions[cid] ?? 0) + 1
         interestVersions[cid] = nextVersion
         
         let previousProg = progressList.first(where: { $0.sharedCollegeId == cid && $0.userId == uid })
+        let previousInterestLevel = previousProg?.interestLevel
+        let hadRow = (previousProg != nil)
         
         // Toggle behavior: tapping the already selected interest deselects it (sets to nil)
-        let newInterestLevel: Int? = (previousProg?.interestLevel == interestLevel) ? nil : interestLevel
+        let newInterestLevel: Int? = (previousInterestLevel == interestLevel) ? nil : interestLevel
         
-        var optimisticProg = previousProg ?? SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: nil, interestLevel: nil)
-        optimisticProg.interestLevel = newInterestLevel
+        // 1. Immediate optimistic UI update touching ONLY interestLevel
+        if let idx = self.progressList.firstIndex(where: { $0.sharedCollegeId == cid && $0.userId == uid }) {
+            self.progressList[idx].interestLevel = newInterestLevel
+        } else {
+            self.progressList.append(SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: nil, interestLevel: newInterestLevel))
+        }
         
-        // 1. Immediate optimistic UI update
-        self.progressList.removeAll(where: { $0.sharedCollegeId == cid && $0.userId == uid })
-        self.progressList.append(optimisticProg)
-        
-        // 2. Asynchronous background sync
+        // 2. Asynchronous background sync updating ONLY interest_level
         Task {
+            let interestUpdate = SharedInterestUpdatePayload(interestLevel: newInterestLevel)
             do {
-                try await SupabaseManager.client
+                let updatedRows: [SharedCollegeProgress] = try await SupabaseManager.client
                     .from("shared_college_progress")
-                    .upsert(optimisticProg)
+                    .update(interestUpdate)
+                    .eq("shared_college_id", value: cid)
+                    .eq("user_id", value: uid)
+                    .select()
                     .execute()
+                    .value
                 
-                // Success: keep state if this is still the active version
+                let saved: SharedCollegeProgress
+                if let updated = updatedRows.first {
+                    saved = updated
+                } else {
+                    let newRow = SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: nil, interestLevel: newInterestLevel)
+                    do {
+                        saved = try await SupabaseManager.client
+                            .from("shared_college_progress")
+                            .insert(newRow)
+                            .select()
+                            .single()
+                            .execute()
+                            .value
+                    } catch {
+                        let retryRows: [SharedCollegeProgress] = try await SupabaseManager.client
+                            .from("shared_college_progress")
+                            .update(interestUpdate)
+                            .eq("shared_college_id", value: cid)
+                            .eq("user_id", value: uid)
+                            .select()
+                            .execute()
+                            .value
+                        if let retried = retryRows.first {
+                            saved = retried
+                        } else {
+                            throw error
+                        }
+                    }
+                }
+                
+                await MainActor.run {
+                    if self.interestVersions[cid] == nextVersion {
+                        if let idx = self.progressList.firstIndex(where: { $0.sharedCollegeId == cid && $0.userId == uid }) {
+                            self.progressList[idx].interestLevel = saved.interestLevel
+                        } else {
+                            self.progressList.append(saved)
+                        }
+                    }
+                }
             } catch {
                 print("Error updating interest level: \(error)")
                 await MainActor.run {
-                    // Rollback if no newer request superseded this
                     if self.interestVersions[cid] == nextVersion {
-                        self.progressList.removeAll(where: { $0.sharedCollegeId == cid && $0.userId == uid })
-                        if let prev = previousProg {
-                            self.progressList.append(prev)
+                        if let idx = self.progressList.firstIndex(where: { $0.sharedCollegeId == cid && $0.userId == uid }) {
+                            if !hadRow && self.progressList[idx].appStatus == nil {
+                                self.progressList.remove(at: idx)
+                            } else {
+                                self.progressList[idx].interestLevel = previousInterestLevel
+                            }
                         }
-                        self.errorMessage = "Couldn't update your interest. Please try again later."
+                        self.errorMessage = "Couldn't update your interest: \(error.localizedDescription)"
                     }
                 }
             }
@@ -3148,7 +3769,12 @@ struct SharedCollegesView: View {
     }
     
     private func deleteSharedCollege(_ college: SharedCollege) async {
-        guard let cid = college.id else { return }
+        guard let cid = college.id else {
+            await MainActor.run {
+                self.errorMessage = "Failed to remove college: missing ID."
+            }
+            return
+        }
         do {
             try await SupabaseManager.client
                 .from("shared_colleges")
@@ -3168,6 +3794,31 @@ struct SharedCollegesView: View {
             await MainActor.run {
                 self.errorMessage = "Failed to remove college: \(error.localizedDescription)"
             }
+        }
+    }
+}
+
+private nonisolated struct SharedStatusUpdatePayload: Encodable, Sendable {
+    let appStatus: String
+    
+    enum CodingKeys: String, CodingKey {
+        case appStatus = "app_status"
+    }
+}
+
+private nonisolated struct SharedInterestUpdatePayload: Encodable, Sendable {
+    let interestLevel: Int?
+    
+    enum CodingKeys: String, CodingKey {
+        case interestLevel = "interest_level"
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if let interestLevel {
+            try container.encode(interestLevel, forKey: .interestLevel)
+        } else {
+            try container.encodeNil(forKey: .interestLevel)
         }
     }
 }
@@ -3811,15 +4462,19 @@ struct FriendProfileView: View {
     var fallbackProfile: ConnectedProfile? = nil
     
     @State private var profile: ConnectedProfile?
-    @State private var sharedColleges: [PrivateCollege] = []
+    @State private var sharedColleges: [SharedFriendCollege] = []
     @State private var isLoadingProfile = true
     @State private var isLoadingColleges = false
+    @State private var isNotConnected = false
     @State private var isSharingDisabled = false
     @State private var profileError: String?
     @State private var collegesError: String?
-    @State private var copiedFriendCode = false
     
     @Environment(\.dismiss) private var dismiss
+    
+    private var currentUserId: UUID? {
+        AuthViewModel.shared.currentProfile?.id ?? SupabaseManager.client.auth.currentUser?.id
+    }
     
     var displayName: String {
         if let username = profile?.username, !username.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -3828,10 +4483,17 @@ struct FriendProfileView: View {
         if let name = profile?.displayName, !name.trimmingCharacters(in: .whitespaces).isEmpty, !name.contains("@") {
             return name
         }
-        if let code = profile?.friendCode, !code.isEmpty {
-            return "Friend (\(code))"
+        return "ourUnis Member"
+    }
+    
+    private var relationshipBadgeText: String {
+        if friendId == currentUserId {
+            return "You"
         }
-        return "Connected Friend"
+        if profile?.isConnected == true {
+            return "Connected Friend"
+        }
+        return "Group Member"
     }
     
     var body: some View {
@@ -3851,7 +4513,7 @@ struct FriendProfileView: View {
                                     .fontWeight(.bold)
                                     .foregroundColor(.primary)
                                 
-                                Text("Connected Friend")
+                                Text(relationshipBadgeText)
                                     .font(.caption2)
                                     .fontWeight(.semibold)
                                     .padding(.horizontal, 8)
@@ -3861,27 +4523,14 @@ struct FriendProfileView: View {
                                     .clipShape(Capsule())
                             }
                             
-                            if let code = profile?.friendCode, !code.isEmpty {
-                                HStack(spacing: 6) {
-                                    Text("Friend Code: \(code)")
-                                        .font(.subheadline)
-                                        .foregroundColor(.secondary)
-                                    
-                                    Button {
-                                        NSPasteboard.general.clearContents()
-                                        NSPasteboard.general.setString(code, forType: .string)
-                                        copiedFriendCode = true
-                                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                                            copiedFriendCode = false
-                                        }
-                                    } label: {
-                                        Image(systemName: copiedFriendCode ? "checkmark" : "doc.on.doc")
-                                            .font(.caption)
-                                            .foregroundColor(copiedFriendCode ? .green : .secondary)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help("Copy Friend Code")
-                                }
+                            if let name = profile?.displayName,
+                               !name.trimmingCharacters(in: .whitespaces).isEmpty,
+                               !name.contains("@"),
+                               profile?.username != nil,
+                               name != profile?.username {
+                                Text(name)
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
                             }
                         }
                         
@@ -3926,14 +4575,14 @@ struct FriendProfileView: View {
                             if isLoadingColleges {
                                 ProgressView()
                                     .controlSize(.small)
-                            } else if profile?.shareMyColleges == true && !sharedColleges.isEmpty {
+                            } else if !isNotConnected && !isSharingDisabled && !sharedColleges.isEmpty {
                                 Text("\(sharedColleges.count) college\(sharedColleges.count == 1 ? "" : "s")")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
                         }
                         
-                        // State Evaluation: Disabled, Loading, Error, Empty, or Colleges List
+                        // State Evaluation: Loading, Not Connected, Sharing Disabled, Error, Empty, or Colleges List
                         if isLoadingProfile || isLoadingColleges {
                             VStack(spacing: 12) {
                                 ProgressView()
@@ -3943,6 +4592,31 @@ struct FriendProfileView: View {
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 32)
+                        } else if isNotConnected {
+                            VStack(spacing: 12) {
+                                Image(systemName: "person.badge.clock")
+                                    .font(.system(size: 40))
+                                    .foregroundColor(.secondary.opacity(0.8))
+                                
+                                Text("Connect to view colleges")
+                                    .font(.headline)
+                                    .foregroundColor(.primary)
+                                
+                                Text("You are not directly connected with \(displayName). Accept a friend connection to view their shared colleges.")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: 420)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 28)
+                            .padding(.horizontal, 16)
+                            .background(Color(NSColor.windowBackgroundColor).opacity(0.6))
+                            .cornerRadius(10)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+                            )
                         } else if isSharingDisabled || profile?.shareMyColleges == false {
                             // Privacy Disabled State
                             VStack(spacing: 12) {
@@ -4056,17 +4730,29 @@ struct FriendProfileView: View {
     
     private func loadData() async {
         isLoadingProfile = true
+        isNotConnected = false
+        isSharingDisabled = false
         profileError = nil
         collegesError = nil
         
         do {
+            let myUid = currentUserId ?? (try? await GroupsService.currentUserId())
             let fetchedProfile = try await FriendCollegesService.fetchFriendProfile(friendId: friendId)
             await MainActor.run {
                 self.profile = fetchedProfile
                 self.isLoadingProfile = false
             }
             
-            // Check sharing status directly
+            // Do not leak or display sharing preference if users do not have an accepted connection
+            if !fetchedProfile.isConnected && friendId != myUid {
+                await MainActor.run {
+                    self.isNotConnected = true
+                    self.sharedColleges = []
+                    self.isLoadingColleges = false
+                }
+                return
+            }
+            
             if !fetchedProfile.shareMyColleges {
                 await MainActor.run {
                     self.isSharingDisabled = true
@@ -4076,9 +4762,7 @@ struct FriendProfileView: View {
                 return
             }
             
-            // Fetch colleges
             await MainActor.run {
-                self.isSharingDisabled = false
                 self.isLoadingColleges = true
             }
             
@@ -4091,7 +4775,10 @@ struct FriendProfileView: View {
             } catch let err as FriendCollegesError {
                 await MainActor.run {
                     self.isLoadingColleges = false
-                    if err == .sharingDisabled {
+                    if err == .notConnected {
+                        self.isNotConnected = true
+                        self.sharedColleges = []
+                    } else if err == .sharingDisabled {
                         self.isSharingDisabled = true
                         self.sharedColleges = []
                     } else {
@@ -4107,6 +4794,7 @@ struct FriendProfileView: View {
         } catch {
             await MainActor.run {
                 self.isLoadingProfile = false
+                self.isLoadingColleges = false
                 self.profileError = "Could not retrieve friend profile: \(error.localizedDescription)"
             }
         }
@@ -4116,7 +4804,7 @@ struct FriendProfileView: View {
 // MARK: - Read-Only College Card View for Friend Profile
 
 struct ReadOnlyCollegeCardView: View {
-    let college: PrivateCollege
+    let college: SharedFriendCollege
     
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

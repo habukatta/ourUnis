@@ -21,34 +21,70 @@ nonisolated struct Profile: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-/// Lightweight, read-only representation of a connected friend's profile.
+/// Scoped, read-only profile fields returned by the `get_peer_profiles` RPC.
+/// Never includes `friend_code` or email addresses.
+nonisolated struct PeerProfile: Codable, Identifiable, Hashable, Sendable {
+    let id: UUID
+    let username: String?
+    let displayName: String?
+    let shareMyColleges: Bool
+    let isConnected: Bool
+    
+    enum CodingKeys: String, CodingKey {
+        case id
+        case username
+        case displayName = "display_name"
+        case shareMyColleges = "share_my_colleges"
+        case isConnected = "is_connected"
+    }
+    
+    var preferredName: String {
+        if let user = username, !user.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return user
+        }
+        if let name = displayName, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !name.contains("@") {
+            return name
+        }
+        return "ourUnis Member"
+    }
+}
+
+/// Lightweight, read-only representation of a connected peer's profile.
 nonisolated struct ConnectedProfile: Identifiable, Hashable, Sendable {
     let id: UUID
     let username: String?
     let displayName: String?
-    let friendCode: String
     let shareMyColleges: Bool
+    let isConnected: Bool
     
     init(from profile: Profile) {
         self.id = profile.id
         self.username = profile.username
         self.displayName = profile.displayName
-        self.friendCode = profile.friendCode
         self.shareMyColleges = profile.shareMyColleges
+        self.isConnected = false
+    }
+    
+    init(from peer: PeerProfile) {
+        self.id = peer.id
+        self.username = peer.username
+        self.displayName = peer.displayName
+        self.shareMyColleges = peer.shareMyColleges
+        self.isConnected = peer.isConnected
     }
     
     init(
         id: UUID,
         username: String?,
         displayName: String?,
-        friendCode: String,
-        shareMyColleges: Bool
+        shareMyColleges: Bool,
+        isConnected: Bool = true
     ) {
         self.id = id
         self.username = username
         self.displayName = displayName
-        self.friendCode = friendCode
         self.shareMyColleges = shareMyColleges
+        self.isConnected = isConnected
     }
     
     var preferredName: String {
@@ -58,7 +94,7 @@ nonisolated struct ConnectedProfile: Identifiable, Hashable, Sendable {
         if let name = displayName, !name.trimmingCharacters(in: .whitespaces).isEmpty, !name.contains("@") {
             return name
         }
-        return "Friend (\(friendCode))"
+        return "Connected Friend"
     }
 }
 
@@ -455,17 +491,127 @@ nonisolated struct PrivateCollege: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// Safe, read-only college metadata returned by `get_friend_shared_colleges`.
+/// Intentionally omits private `notes`, `requirements`, and `user_id`.
+nonisolated struct SharedFriendCollege: Codable, Identifiable, Hashable, Sendable {
+    let id: UUID
+    let name: String
+    let appOpenDate: Date?
+    let appDeadline: Date?
+    let commonAppStatus: String?
+    let progressStatus: String?
+    let createdAt: Date?
+    
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case appOpenDate = "app_open_date"
+        case appDeadline = "app_deadline"
+        case commonAppStatus = "common_app_status"
+        case progressStatus = "progress_status"
+        case createdAt = "created_at"
+    }
+    
+    private static let iso8601WithFractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    
+    private static let iso8601Standard: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+    
+    private static let dateOnlyFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter
+    }()
+    
+    private static func parseDate(from string: String) -> Date? {
+        if let date = dateOnlyFormatter.date(from: string) { return date }
+        if let date = iso8601WithFractional.date(from: string) { return date }
+        if let date = iso8601Standard.date(from: string) { return date }
+        return nil
+    }
+    
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.commonAppStatus = try container.decodeIfPresent(String.self, forKey: .commonAppStatus)
+        self.progressStatus = try container.decodeIfPresent(String.self, forKey: .progressStatus)
+        
+        if let date = try? container.decodeIfPresent(Date.self, forKey: .appOpenDate) {
+            self.appOpenDate = date
+        } else if let dateStr = try? container.decodeIfPresent(String.self, forKey: .appOpenDate) {
+            self.appOpenDate = Self.parseDate(from: dateStr)
+        } else if let timestamp = try? container.decodeIfPresent(Double.self, forKey: .appOpenDate) {
+            self.appOpenDate = Date(timeIntervalSince1970: timestamp)
+        } else {
+            self.appOpenDate = nil
+        }
+        
+        if let date = try? container.decodeIfPresent(Date.self, forKey: .appDeadline) {
+            self.appDeadline = date
+        } else if let dateStr = try? container.decodeIfPresent(String.self, forKey: .appDeadline) {
+            self.appDeadline = Self.parseDate(from: dateStr)
+        } else if let timestamp = try? container.decodeIfPresent(Double.self, forKey: .appDeadline) {
+            self.appDeadline = Date(timeIntervalSince1970: timestamp)
+        } else {
+            self.appDeadline = nil
+        }
+        
+        if let date = try? container.decodeIfPresent(Date.self, forKey: .createdAt) {
+            self.createdAt = date
+        } else if let dateStr = try? container.decodeIfPresent(String.self, forKey: .createdAt) {
+            self.createdAt = Self.parseDate(from: dateStr)
+        } else if let timestamp = try? container.decodeIfPresent(Double.self, forKey: .createdAt) {
+            self.createdAt = Date(timeIntervalSince1970: timestamp)
+        } else {
+            self.createdAt = nil
+        }
+    }
+}
+
 nonisolated struct Connection: Codable, Identifiable, Hashable, Sendable {
     var id: UUID?
     var user1Id: UUID
     var user2Id: UUID
+    var status: String
+    var requestedBy: UUID?
     var createdAt: Date?
+    
+    var isAccepted: Bool { status == "accepted" }
+    var isPending: Bool { status == "pending" }
     
     enum CodingKeys: String, CodingKey {
         case id
         case user1Id = "user1_id"
         case user2Id = "user2_id"
+        case status
+        case requestedBy = "requested_by"
         case createdAt = "created_at"
+    }
+    
+    init(
+        id: UUID? = nil,
+        user1Id: UUID,
+        user2Id: UUID,
+        status: String = "pending",
+        requestedBy: UUID? = nil,
+        createdAt: Date? = nil
+    ) {
+        self.id = id
+        self.user1Id = user1Id
+        self.user2Id = user2Id
+        self.status = status
+        self.requestedBy = requestedBy
+        self.createdAt = createdAt
     }
 }
 

@@ -355,16 +355,22 @@ final class AuthViewModel {
             throw NSError(domain: "Auth", code: 400, userInfo: [NSLocalizedDescriptionKey: validationError ?? "Invalid username."])
         }
         
-        // 1. Check uniqueness among other profiles
-        let existing: [Profile] = try await SupabaseManager.client
-            .from("profiles")
-            .select()
-            .ilike("username", pattern: trimmed)
-            .neq("id", value: profile.id)
-            .execute()
-            .value
+        // 1. Check uniqueness via scoped RPC (never silently bypass verification failure)
+        let isAvailable: Bool
+        do {
+            isAvailable = try await SupabaseManager.client
+                .rpc("check_username_available", params: ["check_username": trimmed])
+                .execute()
+                .value
+        } catch {
+            throw NSError(
+                domain: "Auth",
+                code: 503,
+                userInfo: [NSLocalizedDescriptionKey: "Unable to verify username availability right now. Please check your connection and try again."]
+            )
+        }
         
-        guard existing.isEmpty else {
+        guard isAvailable else {
             throw NSError(domain: "Auth", code: 409, userInfo: [NSLocalizedDescriptionKey: "Username '\(trimmed)' is already taken. Please choose another."])
         }
         
@@ -905,11 +911,19 @@ struct AuthView: View {
                     return
                 }
                 
-                // 4. Check username availability via RPC
-                if let isAvailable: Bool = try? await SupabaseManager.client
-                    .rpc("check_username_available", params: ["check_username": trimmedUser])
-                    .execute()
-                    .value, !isAvailable {
+                // 4. Check username availability via RPC (do not ignore verification failures)
+                let isAvailable: Bool
+                do {
+                    isAvailable = try await SupabaseManager.client
+                        .rpc("check_username_available", params: ["check_username": trimmedUser])
+                        .execute()
+                        .value
+                } catch {
+                    errorMessage = "Unable to verify username availability right now. Please check your connection and try again."
+                    return
+                }
+                
+                guard isAvailable else {
                     errorMessage = "Username '\(trimmedUser)' is already taken. Please choose another."
                     return
                 }
