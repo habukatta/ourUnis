@@ -612,12 +612,9 @@ struct ProfileView: View {
         shareToggleErrorMessage = nil
         isUpdatingShareToggle = true
         do {
-            struct ShareUpdate: Encodable {
-                let share_my_colleges: Bool
-            }
             try await SupabaseManager.client
                 .from("profiles")
-                .update(ShareUpdate(share_my_colleges: newValue))
+                .update(ShareUpdatePayload(share_my_colleges: newValue))
                 .eq("id", value: p.id)
                 .execute()
             
@@ -630,6 +627,10 @@ struct ProfileView: View {
         }
         isUpdatingShareToggle = false
     }
+}
+
+private nonisolated struct ShareUpdatePayload: Encodable, Sendable {
+    let share_my_colleges: Bool
 }
 
 // MARK: - Edit Username Sheet

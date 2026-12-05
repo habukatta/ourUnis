@@ -3,6 +3,42 @@ import Foundation
 // Model structs are marked nonisolated to avoid main-actor-isolated Codable
 // conformance issues with Supabase's concurrent decoding.
 
+private nonisolated enum ModelDateCodec {
+    static func makeISO8601WithFractional() -> ISO8601DateFormatter {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }
+    
+    static func makeISO8601Standard() -> ISO8601DateFormatter {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }
+    
+    static func makeDateOnlyFormatter() -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter
+    }
+    
+    static func parseISOFirst(from string: String) -> Date? {
+        if let date = makeISO8601WithFractional().date(from: string) { return date }
+        if let date = makeISO8601Standard().date(from: string) { return date }
+        if let date = makeDateOnlyFormatter().date(from: string) { return date }
+        return nil
+    }
+    
+    static func parseDateOnlyFirst(from string: String) -> Date? {
+        if let date = makeDateOnlyFormatter().date(from: string) { return date }
+        if let date = makeISO8601WithFractional().date(from: string) { return date }
+        if let date = makeISO8601Standard().date(from: string) { return date }
+        return nil
+    }
+}
+
 nonisolated struct Profile: Codable, Identifiable, Hashable, Sendable {
     let id: UUID
     var username: String?
@@ -175,31 +211,8 @@ nonisolated struct TaskItem: Codable, Identifiable, Hashable, Sendable {
         case createdAt = "created_at"
     }
     
-    private static let iso8601WithFractional: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-    
-    private static let iso8601Standard: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
-    
-    private static let dateOnlyFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter
-    }()
-    
     private static func parseDate(from string: String) -> Date? {
-        if let date = iso8601WithFractional.date(from: string) { return date }
-        if let date = iso8601Standard.date(from: string) { return date }
-        if let date = dateOnlyFormatter.date(from: string) { return date }
-        return nil
+        ModelDateCodec.parseISOFirst(from: string)
     }
     
     init(from decoder: Decoder) throws {
@@ -246,7 +259,7 @@ nonisolated struct TaskItem: Codable, Identifiable, Hashable, Sendable {
         }
         
         if let dueDate = dueDate {
-            let str = Self.iso8601Standard.string(from: dueDate)
+            let str = ModelDateCodec.makeISO8601Standard().string(from: dueDate)
             try container.encode(str, forKey: .dueDate)
         } else {
             try container.encodeNil(forKey: .dueDate)
@@ -257,7 +270,7 @@ nonisolated struct TaskItem: Codable, Identifiable, Hashable, Sendable {
         try container.encode(priority, forKey: .priority)
         
         if let createdAt = createdAt {
-            let str = Self.iso8601Standard.string(from: createdAt)
+            let str = ModelDateCodec.makeISO8601Standard().string(from: createdAt)
             try container.encode(str, forKey: .createdAt)
         }
     }
@@ -372,31 +385,8 @@ nonisolated struct PrivateCollege: Codable, Identifiable, Hashable, Sendable {
         case createdAt = "created_at"
     }
     
-    private static let iso8601WithFractional: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-    
-    private static let iso8601Standard: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
-    
-    private static let dateOnlyFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter
-    }()
-    
     private static func parseDate(from string: String) -> Date? {
-        if let date = dateOnlyFormatter.date(from: string) { return date }
-        if let date = iso8601WithFractional.date(from: string) { return date }
-        if let date = iso8601Standard.date(from: string) { return date }
-        return nil
+        ModelDateCodec.parseDateOnlyFirst(from: string)
     }
     
     init(from decoder: Decoder) throws {
@@ -446,15 +436,16 @@ nonisolated struct PrivateCollege: Codable, Identifiable, Hashable, Sendable {
         try container.encodeIfPresent(userId, forKey: .userId)
         try container.encode(name, forKey: .name)
         
+        let dateOnly = ModelDateCodec.makeDateOnlyFormatter()
         if let appOpenDate = appOpenDate {
-            let str = Self.dateOnlyFormatter.string(from: appOpenDate)
+            let str = dateOnly.string(from: appOpenDate)
             try container.encode(str, forKey: .appOpenDate)
         } else {
             try container.encodeNil(forKey: .appOpenDate)
         }
         
         if let appDeadline = appDeadline {
-            let str = Self.dateOnlyFormatter.string(from: appDeadline)
+            let str = dateOnly.string(from: appDeadline)
             try container.encode(str, forKey: .appDeadline)
         } else {
             try container.encodeNil(forKey: .appDeadline)
@@ -485,7 +476,7 @@ nonisolated struct PrivateCollege: Codable, Identifiable, Hashable, Sendable {
         }
         
         if let createdAt = createdAt {
-            let str = Self.iso8601Standard.string(from: createdAt)
+            let str = ModelDateCodec.makeISO8601Standard().string(from: createdAt)
             try container.encode(str, forKey: .createdAt)
         }
     }
@@ -512,31 +503,8 @@ nonisolated struct SharedFriendCollege: Codable, Identifiable, Hashable, Sendabl
         case createdAt = "created_at"
     }
     
-    private static let iso8601WithFractional: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-    
-    private static let iso8601Standard: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
-    
-    private static let dateOnlyFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter
-    }()
-    
     private static func parseDate(from string: String) -> Date? {
-        if let date = dateOnlyFormatter.date(from: string) { return date }
-        if let date = iso8601WithFractional.date(from: string) { return date }
-        if let date = iso8601Standard.date(from: string) { return date }
-        return nil
+        ModelDateCodec.parseDateOnlyFirst(from: string)
     }
     
     init(from decoder: Decoder) throws {
@@ -753,31 +721,8 @@ nonisolated struct GroupCollege: Codable, Identifiable, Hashable, Sendable {
         self.createdAt = createdAt
     }
     
-    private static let iso8601WithFractional: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-    
-    private static let iso8601Standard: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
-    
-    private static let dateOnlyFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter
-    }()
-    
     private static func parseDate(from string: String) -> Date? {
-        if let date = dateOnlyFormatter.date(from: string) { return date }
-        if let date = iso8601WithFractional.date(from: string) { return date }
-        if let date = iso8601Standard.date(from: string) { return date }
-        return nil
+        ModelDateCodec.parseDateOnlyFirst(from: string)
     }
     
     init(from decoder: Decoder) throws {
@@ -825,22 +770,23 @@ nonisolated struct GroupCollege: Codable, Identifiable, Hashable, Sendable {
         try container.encode(name, forKey: .name)
         try container.encode(addedBy, forKey: .addedBy)
         
+        let dateOnly = ModelDateCodec.makeDateOnlyFormatter()
         if let appOpenDate = appOpenDate {
-            let str = Self.dateOnlyFormatter.string(from: appOpenDate)
+            let str = dateOnly.string(from: appOpenDate)
             try container.encode(str, forKey: .appOpenDate)
         } else {
             try container.encodeNil(forKey: .appOpenDate)
         }
         
         if let appDeadline = appDeadline {
-            let str = Self.dateOnlyFormatter.string(from: appDeadline)
+            let str = dateOnly.string(from: appDeadline)
             try container.encode(str, forKey: .appDeadline)
         } else {
             try container.encodeNil(forKey: .appDeadline)
         }
         
         if let createdAt = createdAt {
-            let str = Self.iso8601Standard.string(from: createdAt)
+            let str = ModelDateCodec.makeISO8601Standard().string(from: createdAt)
             try container.encode(str, forKey: .createdAt)
         }
     }

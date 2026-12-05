@@ -3,21 +3,21 @@ import Supabase
 
 // MARK: - Date Formatting Helpers for Shared Colleges
 
-enum SharedCollegeDateHelper {
-    static let formatter: DateFormatter = {
+nonisolated enum SharedCollegeDateHelper {
+    private static func makeFormatter() -> DateFormatter {
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd"
         df.locale = Locale(identifier: "en_US_POSIX")
         df.timeZone = TimeZone(secondsFromGMT: 0)
         return df
-    }()
+    }
     
     static func format(_ date: Date) -> String {
-        formatter.string(from: date)
+        makeFormatter().string(from: date)
     }
     
     static func parse(_ str: String) -> Date? {
-        formatter.date(from: str)
+        makeFormatter().date(from: str)
     }
 }
 
@@ -188,11 +188,6 @@ enum GroupsService {
     static func createGroup(name: String) async throws -> Group {
         let userId = try await currentUserId()
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        
-        struct GroupInsertPayload: Encodable {
-            let name: String
-            let created_by: UUID
-        }
         
         let inserted: Group = try await SupabaseManager.client
             .from("groups")
@@ -608,6 +603,11 @@ enum GroupsService {
             .eq("user_id", value: userId)
             .execute()
     }
+}
+
+private nonisolated struct GroupInsertPayload: Encodable, Sendable {
+    let name: String
+    let created_by: UUID
 }
 
 private nonisolated struct GroupCollegeMutableUpdate: Encodable, Sendable {
@@ -1722,7 +1722,8 @@ struct GroupDetailView: View {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(group.joinCode, forType: .string)
                             copiedCode = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            Task {
+                                try? await Task.sleep(nanoseconds: 2_000_000_000)
                                 copiedCode = false
                             }
                         } label: {

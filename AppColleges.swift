@@ -195,18 +195,20 @@ struct MyCollegesView: View {
     
     private func updateCollege(_ college: PrivateCollege) async throws {
         let id = college.id
+        guard let userId = await resolveUserId() else {
+            throw NSError(
+                domain: "AppColleges",
+                code: 401,
+                userInfo: [NSLocalizedDescriptionKey: "Unable to verify your signed-in account."]
+            )
+        }
         let payload = PrivateCollegeMutableUpdate(from: college)
         
-        var query = SupabaseManager.client
+        let updated: PrivateCollege = try await SupabaseManager.client
             .from("private_colleges")
             .update(payload)
             .eq("id", value: id)
-        
-        if let userId = await resolveUserId() {
-            query = query.eq("user_id", value: userId)
-        }
-        
-        let updated: PrivateCollege = try await query
+            .eq("user_id", value: userId)
             .select()
             .single()
             .execute()
@@ -222,17 +224,19 @@ struct MyCollegesView: View {
     @discardableResult
     private func deleteCollege(_ college: PrivateCollege) async -> Bool {
         let id = college.id
+        guard let userId = await resolveUserId() else {
+            await MainActor.run {
+                errorMessage = "Unable to verify your signed-in account."
+            }
+            return false
+        }
         do {
-            var query = SupabaseManager.client
+            try await SupabaseManager.client
                 .from("private_colleges")
                 .delete()
                 .eq("id", value: id)
-            
-            if let userId = await resolveUserId() {
-                query = query.eq("user_id", value: userId)
-            }
-            
-            try await query.execute()
+                .eq("user_id", value: userId)
+                .execute()
             
             await MainActor.run {
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -259,13 +263,13 @@ private nonisolated struct PrivateCollegeMutableUpdate: Encodable, Sendable {
     let requirements: String?
     let notes: String?
     
-    private static let dateOnlyFormatter: DateFormatter = {
+    private static func makeDateOnlyFormatter() -> DateFormatter {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         return formatter
-    }()
+    }
     
     enum CodingKeys: String, CodingKey {
         case name
@@ -289,16 +293,17 @@ private nonisolated struct PrivateCollegeMutableUpdate: Encodable, Sendable {
     
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        let dateFormatter = Self.makeDateOnlyFormatter()
         try container.encode(name, forKey: .name)
         
         if let appOpenDate {
-            try container.encode(Self.dateOnlyFormatter.string(from: appOpenDate), forKey: .appOpenDate)
+            try container.encode(dateFormatter.string(from: appOpenDate), forKey: .appOpenDate)
         } else {
             try container.encodeNil(forKey: .appOpenDate)
         }
         
         if let appDeadline {
-            try container.encode(Self.dateOnlyFormatter.string(from: appDeadline), forKey: .appDeadline)
+            try container.encode(dateFormatter.string(from: appDeadline), forKey: .appDeadline)
         } else {
             try container.encodeNil(forKey: .appDeadline)
         }

@@ -232,14 +232,10 @@ final class AuthViewModel {
             // Ensure profile row has the signup username if present in metadata
             if let metaUsername = session.user.userMetadata["username"]?.stringValue,
                !metaUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                struct ProfileSync: Encodable {
-                    let username: String
-                    let display_name: String
-                }
                 let trimmed = metaUsername.trimmingCharacters(in: .whitespacesAndNewlines)
                 _ = try? await SupabaseManager.client
                     .from("profiles")
-                    .update(ProfileSync(username: trimmed, display_name: trimmed))
+                    .update(ProfileUsernameSyncPayload(username: trimmed, display_name: trimmed))
                     .eq("id", value: session.user.id)
                     .execute()
             }
@@ -314,13 +310,9 @@ final class AuthViewModel {
             if (profile.username == nil || profile.username?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true),
                let metaUsername = user.userMetadata["username"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
                !metaUsername.isEmpty {
-                struct ProfileSync: Encodable {
-                    let username: String
-                    let display_name: String
-                }
                 if (try? await SupabaseManager.client
                     .from("profiles")
-                    .update(ProfileSync(username: metaUsername, display_name: metaUsername))
+                    .update(ProfileUsernameSyncPayload(username: metaUsername, display_name: metaUsername))
                     .eq("id", value: user.id)
                     .execute()) != nil {
                     profile.username = metaUsername
@@ -375,14 +367,9 @@ final class AuthViewModel {
         }
         
         // 2. Update profile in database
-        struct ProfileUsernameUpdate: Encodable {
-            let username: String
-            let display_name: String
-        }
-        
         try await SupabaseManager.client
             .from("profiles")
-            .update(ProfileUsernameUpdate(username: trimmed, display_name: trimmed))
+            .update(ProfileUsernameSyncPayload(username: trimmed, display_name: trimmed))
             .eq("id", value: profile.id)
             .execute()
         
@@ -390,6 +377,11 @@ final class AuthViewModel {
         self.currentProfile?.username = trimmed
         self.currentProfile?.displayName = trimmed
     }
+}
+
+private nonisolated struct ProfileUsernameSyncPayload: Encodable, Sendable {
+    let username: String
+    let display_name: String
 }
 
 struct AuthView: View {
@@ -945,13 +937,9 @@ struct AuthView: View {
                 // 6. Handle session vs. pending email verification
                 if response.session != nil {
                     let userId = response.user.id
-                    struct ProfileInitial: Encodable {
-                        let username: String
-                        let display_name: String
-                    }
                     _ = try? await SupabaseManager.client
                         .from("profiles")
-                        .update(ProfileInitial(
+                        .update(ProfileUsernameSyncPayload(
                             username: trimmedUser,
                             display_name: trimmedUser
                         ))
