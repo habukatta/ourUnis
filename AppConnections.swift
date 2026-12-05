@@ -4737,7 +4737,12 @@ struct FriendProfileView: View {
         collegesError = nil
         
         do {
-            let myUid = currentUserId ?? (try? await GroupsService.currentUserId())
+            let myUid: UUID?
+            if let currentUserId {
+                myUid = currentUserId
+            } else {
+                myUid = try? await GroupsService.currentUserId()
+            }
             let fetchedProfile = try await FriendCollegesService.fetchFriendProfile(friendId: friendId)
             await MainActor.run {
                 self.profile = fetchedProfile
