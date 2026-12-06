@@ -450,17 +450,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_groups_join_code_lower
 -- 2. AUTH & HELPER FUNCTIONS (SECURITY DEFINER HARDENING)
 -- ============================================================================
 
--- 2a. Remove unused get_email_for_username() RPC so anon/authenticated clients
--- cannot enumerate account emails by username. Guard REVOKE so reruns succeed
--- cleanly after the function has already been dropped.
+
+-- 2a. Remove unused get_email_for_username() RPC safely if it exists
 DO $$
 BEGIN
   IF to_regprocedure('public.get_email_for_username(text)') IS NOT NULL THEN
     REVOKE ALL ON FUNCTION public.get_email_for_username(TEXT) FROM PUBLIC, anon, authenticated;
-    DROP FUNCTION IF EXISTS public.get_email_for_username(TEXT);
+    DROP FUNCTION public.get_email_for_username(TEXT);
   END IF;
 END $$;
-
 -- 2b. Harden check_username_available(): ignore empty strings and allow an
 -- authenticated user to re-save case variations of their own existing username.
 CREATE OR REPLACE FUNCTION public.check_username_available(check_username TEXT)
@@ -783,10 +781,7 @@ BEGIN
   RETURN QUERY
   SELECT
     p.id,
-    CASE
-      WHEN p.id <> caller_id AND p.username IS NOT NULL AND p.username LIKE '%@%' THEN NULL
-      ELSE p.username
-    END AS username,
+    p.username,
     CASE
       WHEN p.display_name IS NOT NULL AND p.display_name LIKE '%@%' THEN NULL
       ELSE p.display_name
@@ -1667,52 +1662,5 @@ DROP TRIGGER IF EXISTS trg_lock_group_college_votes_immutable_columns ON public.
 CREATE TRIGGER trg_lock_group_college_votes_immutable_columns
   BEFORE UPDATE ON public.group_college_votes
   FOR EACH ROW EXECUTE FUNCTION public.lock_group_college_votes_immutable_columns();
-
--- Rotate group join_code whenever a non-creator member is removed by someone else
--- (creator kick or admin removal) so a removed user cannot rejoin with the old code.
--- Voluntary self-leave (auth.uid() = OLD.user_id) leaves join_code unchanged.
-CREATE OR REPLACE FUNCTION public.rotate_group_join_code_on_member_removal()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  new_code TEXT;
-BEGIN
-  IF auth.uid() IS NOT DISTINCT FROM OLD.user_id THEN
-    RETURN OLD;
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1
-    FROM public.groups g
-    WHERE g.id = OLD.group_id
-      AND g.created_by <> OLD.user_id
-  ) THEN
-    RETURN OLD;
-  END IF;
-
-  LOOP
-    new_code := substring(md5(random()::text || clock_timestamp()::text || OLD.user_id::text) from 1 for 8);
-    EXIT WHEN NOT EXISTS (
-      SELECT 1
-      FROM public.groups g
-      WHERE lower(g.join_code) = lower(new_code)
-    );
-  END LOOP;
-
-  UPDATE public.groups
-  SET join_code = new_code
-  WHERE id = OLD.group_id;
-
-  RETURN OLD;
-END;
-$$;
-REVOKE ALL ON FUNCTION public.rotate_group_join_code_on_member_removal() FROM PUBLIC, anon, authenticated;
-DROP TRIGGER IF EXISTS trg_rotate_group_join_code_on_member_removal ON public.group_members;
-CREATE TRIGGER trg_rotate_group_join_code_on_member_removal
-  AFTER DELETE ON public.group_members
-  FOR EACH ROW EXECUTE FUNCTION public.rotate_group_join_code_on_member_removal();
 
 COMMIT;
