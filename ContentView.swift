@@ -152,6 +152,8 @@ struct MainNavigationView: View {
     var authVM = AuthViewModel.shared
     @State private var selectedItem: SidebarItem? = nil
     @State private var hoveredItem: SidebarItem? = nil
+    @State private var myCollegesResetId = UUID()
+    @State private var sharedCollegesResetId = UUID()
     @Namespace private var sidebarIndicatorNS
     
     var body: some View {
@@ -211,8 +213,12 @@ struct MainNavigationView: View {
                         AppTasksView()
                     case .myColleges:
                         MyCollegesView()
+                            .id(myCollegesResetId)
                     case .sharedColleges:
-                        ConnectionsView()
+                        NavigationStack {
+                            ConnectionsView()
+                        }
+                        .id(sharedCollegesResetId)
                     case .profile:
                         ProfileView()
                     case nil:
@@ -226,15 +232,25 @@ struct MainNavigationView: View {
         }
     }
     
+    private func selectTab(_ item: SidebarItem) {
+        withAnimation(AppMotion.transition) {
+            if selectedItem != item || item == .myColleges {
+                myCollegesResetId = UUID()
+            }
+            if selectedItem != item || item == .sharedColleges {
+                sharedCollegesResetId = UUID()
+            }
+            selectedItem = item
+        }
+    }
+    
     @ViewBuilder
     private func sidebarRow(_ item: SidebarItem, showsSetupBadge: Bool = false) -> some View {
         let isSelected = (selectedItem == item)
         let isHovered = (hoveredItem == item)
         
         Button {
-            withAnimation(AppMotion.transition) {
-                selectedItem = item
-            }
+            selectTab(item)
         } label: {
             HStack(spacing: 8) {
                 SwiftUI.Group {
