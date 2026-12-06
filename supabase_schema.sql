@@ -10,7 +10,7 @@ CREATE TABLE profiles (
   username TEXT,
   display_name TEXT,
   friend_code TEXT UNIQUE NOT NULL DEFAULT substring(md5(random()::text) from 1 for 8),
-  share_my_colleges BOOLEAN DEFAULT false,
+  share_my_colleges BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
@@ -310,7 +310,27 @@ CREATE TABLE tasks (
 ALTER TABLE tasks ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Users can manage own tasks" ON tasks
-  FOR ALL USING (auth.uid() = user_id);
+  FOR ALL
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+CREATE OR REPLACE FUNCTION public.lock_tasks_immutable_columns()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  IF NEW.id IS DISTINCT FROM OLD.id OR NEW.user_id IS DISTINCT FROM OLD.user_id THEN
+    RAISE EXCEPTION 'IMMUTABLE_COLUMN_UPDATE: tasks id and user_id cannot be modified' USING ERRCODE = '42501';
+  END IF;
+  NEW.created_at := OLD.created_at;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.lock_tasks_immutable_columns() FROM PUBLIC, anon, authenticated;
+CREATE OR REPLACE TRIGGER trg_lock_tasks_immutable_columns
+  BEFORE UPDATE ON public.tasks
+  FOR EACH ROW EXECUTE FUNCTION public.lock_tasks_immutable_columns();
 
 -- ============================================================================
 -- PRIVATE COLLEGES (Owner-only RLS; scoped peer metadata via RPC)
@@ -390,14 +410,6 @@ BEGIN
     RAISE EXCEPTION 'FRIEND_NOT_FOUND' USING ERRCODE = 'P0002';
   END IF;
 
-  SELECT p.share_my_colleges INTO sharing_enabled
-  FROM public.profiles p
-  WHERE p.id = friend_uuid;
-
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'FRIEND_NOT_FOUND' USING ERRCODE = 'P0002';
-  END IF;
-
   IF friend_uuid <> caller_id THEN
     IF NOT EXISTS (
       SELECT 1
@@ -408,6 +420,14 @@ BEGIN
     ) THEN
       RAISE EXCEPTION 'NOT_CONNECTED' USING ERRCODE = '42501';
     END IF;
+  END IF;
+
+  SELECT p.share_my_colleges INTO sharing_enabled
+  FROM public.profiles p
+  WHERE p.id = friend_uuid;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'FRIEND_NOT_FOUND' USING ERRCODE = 'P0002';
   END IF;
 
   IF COALESCE(sharing_enabled, FALSE) = FALSE THEN
@@ -1147,15 +1167,21 @@ AS $$
 DECLARE
   target_group_id UUID;
   caller_id UUID;
+  normalized_code TEXT;
 BEGIN
   caller_id := auth.uid();
   IF caller_id IS NULL THEN
     RAISE EXCEPTION 'Not authenticated';
   END IF;
 
+  normalized_code := lower(trim(COALESCE(code_input, '')));
+  IF normalized_code = '' THEN
+    RAISE EXCEPTION 'Group with code % not found', code_input;
+  END IF;
+
   SELECT id INTO target_group_id
   FROM public.groups
-  WHERE lower(trim(join_code)) = lower(trim(code_input))
+  WHERE lower(trim(join_code)) = normalized_code
   LIMIT 1;
 
   IF target_group_id IS NULL THEN
