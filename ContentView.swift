@@ -410,9 +410,17 @@ struct MainNavigationView: View {
                 }
                 .frame(width: 3, height: 16)
                 
-                Label(item.title, systemImage: item.systemImage)
-                    .fontWeight(isSelected ? .semibold : .regular)
-                    .foregroundColor(isSelected ? themeManager.selectedColor : .primary)
+                HStack(spacing: 8) {
+                    Image(systemName: item.systemImage)
+                        .font(.body)
+                        .fontWeight(isSelected ? .semibold : .regular)
+                        .foregroundStyle(themeManager.selectedColor)
+                        .frame(width: 18, alignment: .center)
+                    
+                    Text(item.title)
+                        .fontWeight(isSelected ? .semibold : .regular)
+                        .foregroundColor(isSelected ? themeManager.selectedColor : .primary)
+                }
                 
                 Spacer()
                 
