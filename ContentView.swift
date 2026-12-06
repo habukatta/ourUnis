@@ -34,46 +34,78 @@ struct MainNavigationView: View {
     var authVM = AuthViewModel.shared
     
     var body: some View {
-        NavigationSplitView {
-            List {
-                Section("Planner") {
-                    NavigationLink(destination: AppTasksView()) {
-                        Label("Daily Tasks", systemImage: "checklist")
+        VStack(spacing: 0) {
+            if authVM.currentProfile == nil, let profileError = authVM.profileErrorMessage {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundColor(.orange)
+                    
+                    Text(profileError)
+                        .font(.callout)
+                        .foregroundColor(.primary)
+                    
+                    Spacer()
+                    
+                    if authVM.isFetchingProfile {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Button("Retry") {
+                            Task { await authVM.fetchProfile() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
                 }
-                
-                Section("Colleges") {
-                    NavigationLink(destination: MyCollegesView()) {
-                        Label("My Colleges", systemImage: "building.columns")
-                    }
-                    NavigationLink(destination: ConnectionsView()) {
-                        Label("Shared Colleges", systemImage: "person.2")
-                    }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.12))
+                .overlay(alignment: .bottom) {
+                    Divider()
                 }
-                
-                Section("Settings") {
-                    NavigationLink(destination: ProfileView()) {
-                        HStack {
-                            Label("Profile", systemImage: "person.crop.circle")
-                            if authVM.needsUsernameSetup {
-                                Spacer()
-                                Text("Setup")
-                                    .font(.caption2)
-                                    .fontWeight(.bold)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.orange.opacity(0.2))
-                                    .foregroundColor(.orange)
-                                    .clipShape(Capsule())
+            }
+            
+            NavigationSplitView {
+                List {
+                    Section("Planner") {
+                        NavigationLink(destination: AppTasksView()) {
+                            Label("Daily Tasks", systemImage: "checklist")
+                        }
+                    }
+                    
+                    Section("Colleges") {
+                        NavigationLink(destination: MyCollegesView()) {
+                            Label("My Colleges", systemImage: "building.columns")
+                        }
+                        NavigationLink(destination: ConnectionsView()) {
+                            Label("Shared Colleges", systemImage: "person.2")
+                        }
+                    }
+                    
+                    Section("Settings") {
+                        NavigationLink(destination: ProfileView()) {
+                            HStack {
+                                Label("Profile", systemImage: "person.crop.circle")
+                                if authVM.needsUsernameSetup {
+                                    Spacer()
+                                    Text("Setup")
+                                        .font(.caption2)
+                                        .fontWeight(.bold)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.orange.opacity(0.2))
+                                        .foregroundColor(.orange)
+                                        .clipShape(Capsule())
+                                }
                             }
                         }
                     }
                 }
+                .navigationTitle("ourUnis")
+                .navigationSplitViewColumnWidth(ideal: 240)
+            } detail: {
+                HomeWelcomeView()
             }
-            .navigationTitle("ourUnis")
-            .navigationSplitViewColumnWidth(ideal: 240)
-        } detail: {
-            HomeWelcomeView()
         }
     }
 }
@@ -429,8 +461,27 @@ struct ProfileView: View {
                                     .fontWeight(.bold)
                                     .foregroundColor(.primary)
                                     .textSelection(.enabled)
+                            } else if authVM.isFetchingProfile {
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text("Loading...")
+                                        .font(.body)
+                                        .foregroundColor(.secondary)
+                                }
+                            } else if let profileError = authVM.profileErrorMessage {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(profileError)
+                                        .font(.caption)
+                                        .foregroundColor(.red)
+                                    Button("Retry") {
+                                        Task { await authVM.fetchProfile() }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
                             } else {
-                                Text("Loading...")
+                                Text("Unavailable")
                                     .font(.body)
                                     .foregroundColor(.secondary)
                             }

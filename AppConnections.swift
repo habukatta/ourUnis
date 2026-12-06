@@ -152,12 +152,14 @@ enum FriendCollegesService {
 
 // MARK: - Groups Service (Data Access Layer for Groups, Group Colleges, Progress & Votes)
 
-enum GroupsServiceError: LocalizedError {
+enum GroupsServiceError: LocalizedError, Equatable {
     case notAuthenticated
     case groupNotFound
     case invalidJoinCode
     case missingId
     case deleteNotAllowed
+    case voteDeleteNotAllowed
+    case progressDeleteNotAllowed
     
     var errorDescription: String? {
         switch self {
@@ -171,6 +173,10 @@ enum GroupsServiceError: LocalizedError {
             return "Item ID is missing."
         case .deleteNotAllowed:
             return "You do not have permission to remove this college, or it was already removed."
+        case .voteDeleteNotAllowed:
+            return "Your vote could not be removed. You may no longer be a member of this group."
+        case .progressDeleteNotAllowed:
+            return "Your progress entry could not be removed. You may no longer be a member of this group."
         }
     }
 }
@@ -560,12 +566,18 @@ enum GroupsService {
     // MARK: 11. Delete Current User's Own Group College Progress
     static func deleteMyProgress(groupCollegeId: UUID) async throws {
         let userId = try await currentUserId()
-        try await SupabaseManager.client
+        let deletedRows: [GroupCollegeProgress] = try await SupabaseManager.client
             .from("group_college_progress")
             .delete()
             .eq("group_college_id", value: groupCollegeId)
             .eq("user_id", value: userId)
+            .select()
             .execute()
+            .value
+        
+        guard !deletedRows.isEmpty else {
+            throw GroupsServiceError.progressDeleteNotAllowed
+        }
     }
     
     // MARK: 12. Fetch Group Votes for a College
@@ -617,12 +629,18 @@ enum GroupsService {
     // MARK: 14. Delete Current User's Vote
     static func deleteMyVote(groupCollegeId: UUID) async throws {
         let userId = try await currentUserId()
-        try await SupabaseManager.client
+        let deletedRows: [GroupCollegeVote] = try await SupabaseManager.client
             .from("group_college_votes")
             .delete()
             .eq("group_college_id", value: groupCollegeId)
             .eq("user_id", value: userId)
+            .select()
             .execute()
+            .value
+        
+        guard !deletedRows.isEmpty else {
+            throw GroupsServiceError.voteDeleteNotAllowed
+        }
     }
 }
 
@@ -767,11 +785,36 @@ struct ConnectionsView: View {
                             Text("Your Friend Code")
                                 .font(.subheadline)
                                 .foregroundColor(.secondary)
-                            Text(myFriendCode.isEmpty ? "Loading..." : myFriendCode)
-                                .font(.system(.title2, design: .monospaced))
-                                .fontWeight(.bold)
-                                .foregroundColor(.primary)
-                                .textSelection(.enabled)
+                            if !myFriendCode.isEmpty {
+                                Text(myFriendCode)
+                                    .font(.system(.title2, design: .monospaced))
+                                    .fontWeight(.bold)
+                                    .foregroundColor(.primary)
+                                    .textSelection(.enabled)
+                            } else if AuthViewModel.shared.isFetchingProfile {
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text("Loading...")
+                                        .font(.body)
+                                        .foregroundColor(.secondary)
+                                }
+                            } else if let profileError = AuthViewModel.shared.profileErrorMessage {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(profileError)
+                                        .font(.caption)
+                                        .foregroundColor(.red)
+                                    Button("Retry") {
+                                        Task { await AuthViewModel.shared.fetchProfile() }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                            } else {
+                                Text("Unavailable")
+                                    .font(.body)
+                                    .foregroundColor(.secondary)
+                            }
                             Text("Share this code with your college buddy so they can connect with you.")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
@@ -1248,14 +1291,19 @@ struct ConnectionsView: View {
         defer { actionInFlightIds.remove(cid) }
         
         do {
-            try await SupabaseManager.client
+            let deletedRows: [Connection] = try await SupabaseManager.client
                 .from("connections")
                 .delete()
                 .eq("id", value: cid)
+                .select()
                 .execute()
+                .value
             
             await MainActor.run {
                 connections.removeAll { $0.id == cid }
+            }
+            if deletedRows.isEmpty {
+                await fetchConnections()
             }
         } catch {
             await MainActor.run {
@@ -2131,12 +2179,15 @@ struct GroupDetailView: View {
         
         let previousProg = getMyProgress(for: college)
         let previousInterestLevel = previousProg?.interestLevel
+        let previousUpdatedAt = previousProg?.updatedAt
+        let hadRow = (previousProg != nil)
+        let optimisticTimestamp = Date()
         let newLevel: Int? = (previousInterestLevel == interestLevel) ? nil : interestLevel
         
         // 1. Optimistically update ONLY interestLevel in local progressList immediately
         if let idx = self.progressList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == uid }) {
             self.progressList[idx].interestLevel = newLevel
-            self.progressList[idx].updatedAt = Date()
+            self.progressList[idx].updatedAt = optimisticTimestamp
         } else {
             let optimisticProg = GroupCollegeProgress(
                 groupCollegeId: cid,
@@ -2144,7 +2195,7 @@ struct GroupDetailView: View {
                 appStatus: "Not Started",
                 notes: nil,
                 interestLevel: newLevel,
-                updatedAt: Date()
+                updatedAt: optimisticTimestamp
             )
             self.progressList.append(optimisticProg)
         }
@@ -2169,9 +2220,19 @@ struct GroupDetailView: View {
             } catch {
                 await MainActor.run {
                     if self.interestVersions[cid] == nextVersion {
-                        // Roll back ONLY interestLevel so concurrent status/notes updates are preserved
                         if let idx = self.progressList.firstIndex(where: { $0.groupCollegeId == cid && $0.userId == uid }) {
-                            self.progressList[idx].interestLevel = previousInterestLevel
+                            let untouchedByProgressSheet =
+                                self.progressList[idx].updatedAt == optimisticTimestamp
+                                && self.progressList[idx].appStatus == "Not Started"
+                                && self.progressList[idx].notes == nil
+                            
+                            if !hadRow && untouchedByProgressSheet {
+                                self.progressList.remove(at: idx)
+                            } else {
+                                // Roll back ONLY interestLevel so concurrent status/notes updates are preserved
+                                self.progressList[idx].interestLevel = previousInterestLevel
+                                self.progressList[idx].updatedAt = previousUpdatedAt
+                            }
                         }
                         self.errorMessage = "Couldn't update your interest: \(error.localizedDescription)"
                     }
@@ -2266,6 +2327,13 @@ struct GroupDetailView: View {
                     }
                 }
             } catch {
+                let shouldRefreshGroupState: Bool = {
+                    if let serviceError = error as? GroupsServiceError, serviceError == .voteDeleteNotAllowed {
+                        return true
+                    }
+                    let msg = error.localizedDescription.lowercased()
+                    return msg.contains("42501") || msg.contains("row-level security") || msg.contains("permission denied")
+                }()
                 await MainActor.run {
                     self.isVoteInFlight[cid] = false
                     if self.voteVersions[cid] == nextVersion {
@@ -2276,6 +2344,9 @@ struct GroupDetailView: View {
                         }
                         self.errorMessage = "Couldn't update your vote: \(error.localizedDescription)"
                     }
+                }
+                if shouldRefreshGroupState {
+                    await fetchAllGroupData()
                 }
             }
         }
@@ -2480,18 +2551,22 @@ struct GroupCollegeCardView: View {
                         Button {
                             onEditMyProgress(college)
                         } label: {
-                            HStack(spacing: 3) {
+                            HStack(spacing: 4) {
                                 Image(systemName: "pencil")
-                                    .font(.system(size: 9))
+                                    .font(.system(size: 10))
                                 Text("Edit")
                                     .font(.caption2)
+                                    .fontWeight(.medium)
                             }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .frame(minHeight: 24)
                             .background(Color.secondary.opacity(0.12))
-                            .cornerRadius(4)
+                            .cornerRadius(5)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .contentShape(Rectangle())
                         .disabled(isReadOnly)
                         .help("Update your status and notes")
                     }
@@ -2524,7 +2599,7 @@ struct GroupCollegeCardView: View {
                     }
                     .padding(.top, 2)
                 }
-                .frame(minWidth: 290, maxWidth: 440, alignment: .leading)
+                .frame(minWidth: 330, maxWidth: 440, alignment: .leading)
                 
                 Divider()
                     .frame(height: 58)
@@ -3181,16 +3256,30 @@ struct AddGroupCollegeSheet: View {
                             }
                         }
                         .onChange(of: selectedImportId) { _, newId in
-                            if let col = availablePrivateColleges.first(where: { $0.id == newId }) {
-                                collegeName = col.name
-                                if let open = col.appOpenDate {
-                                    hasOpenDate = true
-                                    appOpenDate = open
-                                }
-                                if let deadline = col.appDeadline {
-                                    hasDeadline = true
-                                    appDeadline = deadline
-                                }
+                            let defaultDeadline = Calendar.current.date(byAdding: .month, value: 2, to: Date()) ?? Date()
+                            guard let newId, let col = availablePrivateColleges.first(where: { $0.id == newId }) else {
+                                collegeName = ""
+                                hasOpenDate = false
+                                appOpenDate = Date()
+                                hasDeadline = false
+                                appDeadline = defaultDeadline
+                                return
+                            }
+                            
+                            collegeName = col.name
+                            if let open = col.appOpenDate {
+                                hasOpenDate = true
+                                appOpenDate = open
+                            } else {
+                                hasOpenDate = false
+                                appOpenDate = Date()
+                            }
+                            if let deadline = col.appDeadline {
+                                hasDeadline = true
+                                appDeadline = deadline
+                            } else {
+                                hasDeadline = false
+                                appDeadline = defaultDeadline
                             }
                         }
                     }
@@ -3910,7 +3999,7 @@ struct PersonalInterestSelectorView: View {
     var onSelect: ((Int) -> Void)? = nil
     
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             interestOptionButton(
                 level: 0,
                 iconName: "face.dashed",
@@ -3935,6 +4024,7 @@ struct PersonalInterestSelectorView: View {
                 activeColor: .green
             )
         }
+        .frame(maxWidth: 340, alignment: .leading)
     }
     
     @ViewBuilder
@@ -3952,27 +4042,31 @@ struct PersonalInterestSelectorView: View {
                 onSelect?(level)
             }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 FaceIconView(level: level, isSelected: isSelected)
                     .font(.system(size: 13, weight: isSelected ? .bold : .medium))
                 
                 Text(title)
-                    .font(.system(size: 10, weight: isSelected ? .bold : .regular))
+                    .font(.system(size: 11, weight: isSelected ? .bold : .medium))
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: 28)
             .background(
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(isSelected ? activeColor.opacity(0.18) : Color.clear)
+                    .fill(isSelected ? activeColor.opacity(0.18) : Color.secondary.opacity(0.05))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 6)
-                    .stroke(isSelected ? activeColor.opacity(0.75) : Color.secondary.opacity(0.18), lineWidth: isSelected ? 1.5 : 1)
+                    .stroke(isSelected ? activeColor.opacity(0.75) : Color.secondary.opacity(0.22), lineWidth: isSelected ? 1.5 : 1)
             )
             .foregroundColor(isSelected ? activeColor : (isInteractive ? .secondary : .secondary.opacity(0.6)))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contentShape(Rectangle())
         .disabled(!isInteractive)
         .help(isInteractive ? (isSelected ? "Selected: \(title) (click to deselect)" : "Set interest to \(title)") : "\(title)")
     }
@@ -4107,18 +4201,22 @@ struct SharedCollegeCardView: View {
                         Button {
                             onEditMyProgress(college)
                         } label: {
-                            HStack(spacing: 3) {
+                            HStack(spacing: 4) {
                                 Image(systemName: "pencil")
-                                    .font(.system(size: 9))
+                                    .font(.system(size: 10))
                                 Text("Edit")
                                     .font(.caption2)
+                                    .fontWeight(.medium)
                             }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .frame(minHeight: 24)
                             .background(Color.secondary.opacity(0.12))
-                            .cornerRadius(4)
+                            .cornerRadius(5)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .contentShape(Rectangle())
                         .help("Update your status and notes")
                     }
                     
@@ -4150,7 +4248,7 @@ struct SharedCollegeCardView: View {
                     }
                     .padding(.top, 2)
                 }
-                .frame(minWidth: 290, maxWidth: 440, alignment: .leading)
+                .frame(minWidth: 330, maxWidth: 440, alignment: .leading)
                 
                 Divider()
                     .frame(height: 58)
@@ -4321,23 +4419,35 @@ struct AddSharedCollegeSheet: View {
                             }
                         }
                         .onChange(of: selectedImportId) { _, newId in
-                            if let col = availablePrivateColleges.first(where: { $0.id == newId }) {
-                                collegeName = col.name
-                                if let open = col.appOpenDate {
-                                    hasOpenDate = true
-                                    appOpenDate = open
-                                }
-                                if let deadline = col.appDeadline {
-                                    hasDeadline = true
-                                    appDeadline = deadline
-                                }
-                                if let status = col.progressStatus {
-                                    myInitialStatus = status
-                                }
-                                if let notes = col.notes {
-                                    myInitialNotes = notes
-                                }
+                            let defaultDeadline = Calendar.current.date(byAdding: .month, value: 2, to: Date()) ?? Date()
+                            guard let newId, let col = availablePrivateColleges.first(where: { $0.id == newId }) else {
+                                collegeName = ""
+                                hasOpenDate = false
+                                appOpenDate = Date()
+                                hasDeadline = false
+                                appDeadline = defaultDeadline
+                                myInitialStatus = "Not Started"
+                                myInitialNotes = ""
+                                return
                             }
+                            
+                            collegeName = col.name
+                            if let open = col.appOpenDate {
+                                hasOpenDate = true
+                                appOpenDate = open
+                            } else {
+                                hasOpenDate = false
+                                appOpenDate = Date()
+                            }
+                            if let deadline = col.appDeadline {
+                                hasDeadline = true
+                                appDeadline = deadline
+                            } else {
+                                hasDeadline = false
+                                appDeadline = defaultDeadline
+                            }
+                            myInitialStatus = col.progressStatus ?? "Not Started"
+                            myInitialNotes = col.notes ?? ""
                         }
                     }
                 }
@@ -4369,6 +4479,10 @@ struct AddSharedCollegeSheet: View {
                     
                     TextField("My Notes (personal)", text: $myInitialNotes, axis: .vertical)
                         .lineLimit(2...4)
+                    
+                    Text("Notes entered here will be visible to your connected friend.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
             }
             .formStyle(.grouped)

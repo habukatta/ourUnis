@@ -142,7 +142,9 @@ final class AuthViewModel {
     var currentProfile: Profile?
     var currentUserEmail: String?
     var isLoading = false
+    var isFetchingProfile = false
     var errorMessage: String?
+    var profileErrorMessage: String?
     var authEventSubscription: Task<Void, Never>?
     
     // Email Verification & Deep Link Callback State
@@ -191,6 +193,7 @@ final class AuthViewModel {
                     self.isAuthenticated = false
                     self.currentProfile = nil
                     self.currentUserEmail = nil
+                    self.profileErrorMessage = nil
                 }
             }
         }
@@ -246,6 +249,7 @@ final class AuthViewModel {
             self.isAuthenticated = false
             self.currentProfile = nil
             self.currentUserEmail = nil
+            self.profileErrorMessage = nil
             self.pendingVerificationEmail = nil
             self.emailVerificationSucceeded = true
         } catch {
@@ -287,15 +291,22 @@ final class AuthViewModel {
                 isAuthenticated = false
                 currentProfile = nil
                 currentUserEmail = nil
+                profileErrorMessage = nil
             }
         } catch {
             isAuthenticated = false
             currentProfile = nil
             currentUserEmail = nil
+            profileErrorMessage = nil
         }
     }
     
     func fetchProfile() async {
+        guard !isFetchingProfile else { return }
+        isFetchingProfile = true
+        profileErrorMessage = nil
+        defer { isFetchingProfile = false }
+        
         do {
             let user = try await SupabaseManager.client.auth.user()
             self.currentUserEmail = user.email
@@ -308,21 +319,30 @@ final class AuthViewModel {
                 .value
             
             if (profile.username == nil || profile.username?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true),
-               let metaUsername = user.userMetadata["username"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !metaUsername.isEmpty {
-                if (try? await SupabaseManager.client
+               let rawMetaUsername = user.userMetadata["username"]?.stringValue {
+                let validation = UsernameValidator.validate(rawMetaUsername)
+                if validation.isValid,
+                   (try? await SupabaseManager.client
                     .from("profiles")
-                    .update(ProfileUsernameSyncPayload(username: metaUsername, display_name: metaUsername))
+                    .update(ProfileUsernameSyncPayload(username: validation.trimmed, display_name: validation.trimmed))
                     .eq("id", value: user.id)
                     .execute()) != nil {
-                    profile.username = metaUsername
-                    profile.displayName = metaUsername
+                    profile.username = validation.trimmed
+                    profile.displayName = validation.trimmed
                 }
             }
             
             self.currentProfile = profile
+            self.profileErrorMessage = nil
         } catch {
             print("Error fetching profile: \(error)")
+            let nsError = error as NSError
+            let lower = error.localizedDescription.lowercased()
+            if nsError.domain == NSURLErrorDomain || lower.contains("offline") || lower.contains("timed out") || lower.contains("network connection") {
+                self.profileErrorMessage = "Unable to load your profile. Check your internet connection and try again."
+            } else {
+                self.profileErrorMessage = "Unable to load your profile right now. Please try again."
+            }
         }
     }
     
@@ -332,6 +352,7 @@ final class AuthViewModel {
             isAuthenticated = false
             currentProfile = nil
             currentUserEmail = nil
+            profileErrorMessage = nil
         } catch {
             print("Error signing out: \(error)")
         }
