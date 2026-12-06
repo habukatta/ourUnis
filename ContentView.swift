@@ -66,16 +66,40 @@ struct CopyCodeButton: View {
                 }
             }
         } label: {
-            Label(isCopied ? copiedTitle : idleTitle, systemImage: isCopied ? "checkmark" : "doc.on.doc")
-                .font(font)
-                .contentTransition(.symbolEffect(.replace))
-                .padding(.horizontal, 4)
+            ZStack {
+                // Reserve the wider of the two states so resetting never causes layout jumps
+                copyLabelRow(title: idleTitle, systemImage: "doc.on.doc")
+                    .hidden()
+                copyLabelRow(title: copiedTitle, systemImage: "checkmark")
+                    .hidden()
+                
+                HStack(spacing: 6) {
+                    ZStack {
+                        Image(systemName: "doc.on.doc").hidden()
+                        Image(systemName: "checkmark").hidden()
+                        Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    
+                    Text(isCopied ? copiedTitle : idleTitle)
+                        .contentTransition(.identity)
+                }
+            }
+            .font(font)
+            .padding(.horizontal, 4)
         }
         .modifier(CopyButtonStyleModifier(isProminent: isProminent, isCopied: isCopied))
         .controlSize(controlSize)
         .disabled(textToCopy.isEmpty)
         .onDisappear {
             resetTask?.cancel()
+        }
+    }
+    
+    private func copyLabelRow(title: String, systemImage: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+            Text(title)
         }
     }
 }
@@ -130,6 +154,17 @@ struct MainNavigationView: View {
     @State private var hoveredItem: SidebarItem? = nil
     @Namespace private var sidebarIndicatorNS
     
+    private var animatedSelectionBinding: Binding<SidebarItem?> {
+        Binding(
+            get: { selectedItem },
+            set: { newValue in
+                withAnimation(AppMotion.transition) {
+                    selectedItem = newValue
+                }
+            }
+        )
+    }
+    
     var body: some View {
         VStack(spacing: 0) {
             if authVM.currentProfile == nil, let profileError = authVM.profileErrorMessage {
@@ -163,7 +198,7 @@ struct MainNavigationView: View {
             }
             
             NavigationSplitView {
-                List(selection: $selectedItem) {
+                List(selection: animatedSelectionBinding) {
                     Section("Planner") {
                         sidebarRow(.tasks)
                     }
@@ -210,13 +245,12 @@ struct MainNavigationView: View {
         
         NavigationLink(value: item) {
             HStack(spacing: 8) {
-                SwiftUI.Group {
+                ZStack {
                     if isSelected {
                         Capsule()
                             .fill(Color.accentColor)
                             .matchedGeometryEffect(id: "sidebarActivePill", in: sidebarIndicatorNS)
-                    } else {
-                        Color.clear
+                            .transition(.identity)
                     }
                 }
                 .frame(width: 3, height: 16)
