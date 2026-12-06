@@ -336,7 +336,7 @@ struct MainNavigationView: View {
                     }
                 }
                 .listStyle(.sidebar)
-                .frame(minWidth: 190, idealWidth: 196, maxWidth: 225)
+                .frame(minWidth: 205, idealWidth: 215, maxWidth: 245)
                 
                 // Stable detail pane keeps HSplitView divider steady while the inner .id(selectedItem) tears down any pushed NavigationStack
                 ZStack {
