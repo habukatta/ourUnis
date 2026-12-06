@@ -393,7 +393,7 @@ private nonisolated struct TaskMutableUpdate: Encodable, Sendable {
 extension TaskPriority {
     var color: Color {
         switch self {
-        case .low: return .blue
+        case .low: return .green
         case .medium: return .orange
         case .high: return .red
         }

@@ -823,7 +823,7 @@ struct ConnectionsView: View {
                         HStack(spacing: 8) {
                             Image(systemName: "person.fill")
                                 .font(.title3)
-                                .foregroundColor(.accentColor)
+                                .foregroundColor(AppThemeManager.shared.selectedColor)
                             Text("Connections")
                                 .font(.title3)
                                 .fontWeight(.semibold)
@@ -857,7 +857,7 @@ struct ConnectionsView: View {
                                 HStack(spacing: 12) {
                                     Image(systemName: "person.badge.plus")
                                         .font(.title3)
-                                        .foregroundColor(.accentColor)
+                                        .foregroundColor(AppThemeManager.shared.selectedColor)
                                     
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(friendDisplayName(for: req))
@@ -893,7 +893,7 @@ struct ConnectionsView: View {
                                 .cornerRadius(8)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8)
-                                        .stroke(Color.accentColor.opacity(0.3), lineWidth: 1)
+                                        .stroke(AppThemeManager.shared.selectedColor.opacity(0.3), lineWidth: 1)
                                 )
                             }
                         }
@@ -957,7 +957,7 @@ struct ConnectionsView: View {
                                     HStack(spacing: 12) {
                                         Image(systemName: "person.circle.fill")
                                             .font(.title2)
-                                            .foregroundColor(.accentColor)
+                                            .foregroundColor(AppThemeManager.shared.selectedColor)
                                         
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(friendDisplayName(for: conn))
@@ -1010,7 +1010,7 @@ struct ConnectionsView: View {
                         HStack(spacing: 8) {
                             Image(systemName: "person.2.circle.fill")
                                 .font(.title3)
-                                .foregroundColor(.accentColor)
+                                .foregroundColor(AppThemeManager.shared.selectedColor)
                             Text("Groups")
                                 .font(.title3)
                                 .fontWeight(.semibold)
@@ -1069,7 +1069,7 @@ struct ConnectionsView: View {
                                     HStack(spacing: 12) {
                                         Image(systemName: "person.2.circle.fill")
                                             .font(.title2)
-                                            .foregroundColor(.accentColor)
+                                            .foregroundColor(AppThemeManager.shared.selectedColor)
                                         
                                         VStack(alignment: .leading, spacing: 2) {
                                             HStack(spacing: 8) {
@@ -1082,8 +1082,8 @@ struct ConnectionsView: View {
                                                     .fontWeight(.semibold)
                                                     .padding(.horizontal, 6)
                                                     .padding(.vertical, 2)
-                                                    .background(Color.accentColor.opacity(0.12))
-                                                    .foregroundColor(.accentColor)
+                                                    .background(AppThemeManager.shared.selectedColor.opacity(0.12))
+                                                    .foregroundColor(AppThemeManager.shared.selectedColor)
                                                     .cornerRadius(4)
                                             }
                                             
@@ -1349,7 +1349,7 @@ private struct FriendCodeCardView: View {
             HStack(spacing: 8) {
                 Image(systemName: "person.2.circle")
                     .font(.title3)
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(AppThemeManager.shared.selectedColor)
                 Text("Connect with Friends")
                     .font(.title3)
                     .fontWeight(.semibold)
@@ -1807,7 +1807,7 @@ struct GroupDetailView: View {
             HStack(spacing: 12) {
                 Image(systemName: "person.2.circle.fill")
                     .font(.title2)
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(AppThemeManager.shared.selectedColor)
                 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
@@ -1820,8 +1820,8 @@ struct GroupDetailView: View {
                             .fontWeight(.semibold)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.12))
-                            .foregroundColor(.accentColor)
+                            .background(AppThemeManager.shared.selectedColor.opacity(0.12))
+                            .foregroundColor(AppThemeManager.shared.selectedColor)
                             .clipShape(Capsule())
                     }
                     
@@ -2687,8 +2687,8 @@ struct GroupCollegeCardView: View {
                             }
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.12))
-                            .foregroundColor(.accentColor)
+                            .background(AppThemeManager.shared.selectedColor.opacity(0.12))
+                            .foregroundColor(AppThemeManager.shared.selectedColor)
                             .cornerRadius(4)
                         }
                         .buttonStyle(.plain)
@@ -2954,7 +2954,7 @@ struct ViewGroupInterestProgressSheet: View {
                 // Info header
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle")
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(AppThemeManager.shared.selectedColor)
                     Text("Showing application status and interest levels for members of this group.")
                         .font(.caption)
                         .foregroundColor(.secondary)
@@ -2995,8 +2995,8 @@ struct ViewGroupInterestProgressSheet: View {
                                                 .fontWeight(.semibold)
                                                 .padding(.horizontal, 5)
                                                 .padding(.vertical, 1)
-                                                .background(Color.accentColor.opacity(0.12))
-                                                .foregroundColor(.accentColor)
+                                                .background(AppThemeManager.shared.selectedColor.opacity(0.12))
+                                                .foregroundColor(AppThemeManager.shared.selectedColor)
                                                 .cornerRadius(3)
                                         }
                                     }
@@ -3126,7 +3126,7 @@ struct ViewGroupMembersSheet: View {
                 // Info banner
                 HStack(spacing: 8) {
                     Image(systemName: "person.2.fill")
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(AppThemeManager.shared.selectedColor)
                     Text("\(members.count) member\(members.count == 1 ? "" : "s") in \(group.name)")
                         .font(.subheadline)
                         .fontWeight(.medium)
@@ -3176,7 +3176,7 @@ struct ViewGroupMembersSheet: View {
                                     HStack(spacing: 12) {
                                         Image(systemName: "person.crop.circle.fill")
                                             .font(.system(size: 32))
-                                            .foregroundColor(.accentColor)
+                                            .foregroundColor(AppThemeManager.shared.selectedColor)
                                         
                                         VStack(alignment: .leading, spacing: 3) {
                                             HStack(spacing: 6) {
@@ -3192,12 +3192,12 @@ struct ViewGroupMembersSheet: View {
                                                     .background(
                                                         member.role.lowercased() == "owner"
                                                             ? Color.orange.opacity(0.18)
-                                                            : Color.accentColor.opacity(0.12)
+                                                            : AppThemeManager.shared.selectedColor.opacity(0.12)
                                                     )
                                                     .foregroundColor(
                                                         member.role.lowercased() == "owner"
                                                             ? .orange
-                                                            : .accentColor
+                                                            : AppThemeManager.shared.selectedColor
                                                     )
                                                     .clipShape(Capsule())
                                             }
@@ -3464,7 +3464,7 @@ struct SharedCollegesView: View {
             HStack(spacing: 12) {
                 Image(systemName: "person.2.circle.fill")
                     .font(.title2)
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(AppThemeManager.shared.selectedColor)
                 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
@@ -3477,8 +3477,8 @@ struct SharedCollegesView: View {
                             .fontWeight(.semibold)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.12))
-                            .foregroundColor(.accentColor)
+                            .background(AppThemeManager.shared.selectedColor.opacity(0.12))
+                            .foregroundColor(AppThemeManager.shared.selectedColor)
                             .clipShape(Capsule())
                     }
                     
@@ -4781,7 +4781,7 @@ struct FriendProfileView: View {
                     HStack(spacing: 16) {
                         Image(systemName: "person.crop.circle.fill")
                             .font(.system(size: 52))
-                            .foregroundColor(.accentColor)
+                            .foregroundColor(AppThemeManager.shared.selectedColor)
                         
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 8) {
@@ -4795,8 +4795,8 @@ struct FriendProfileView: View {
                                     .fontWeight(.semibold)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
-                                    .background(Color.accentColor.opacity(0.14))
-                                    .foregroundColor(.accentColor)
+                                    .background(AppThemeManager.shared.selectedColor.opacity(0.14))
+                                    .foregroundColor(AppThemeManager.shared.selectedColor)
                                     .clipShape(Capsule())
                             }
                             
@@ -4841,7 +4841,7 @@ struct FriendProfileView: View {
                         HStack(spacing: 8) {
                             Image(systemName: "building.columns")
                                 .font(.title3)
-                                .foregroundColor(.accentColor)
+                                .foregroundColor(AppThemeManager.shared.selectedColor)
                             
                             Text("My Colleges")
                                 .font(.title3)

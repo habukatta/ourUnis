@@ -4,6 +4,7 @@ import Supabase
 struct ContentView: View {
 
     var authVM = AuthViewModel.shared
+    var themeManager = AppThemeManager.shared
 
     var body: some View {
 
@@ -20,6 +21,7 @@ struct ContentView: View {
             }
 
         }
+        .tint(themeManager.selectedColor)
         .task {
 
             await authVM.checkSession()
@@ -28,6 +30,94 @@ struct ContentView: View {
 
     }
 
+}
+
+@Observable
+@MainActor
+final class AppThemeManager {
+    static let shared = AppThemeManager()
+    
+    struct PresetColor: Identifiable {
+        let id: String
+        let name: String
+        let color: Color
+    }
+    
+    static let presets: [PresetColor] = [
+        PresetColor(id: "blue", name: "Ocean Blue", color: Color(.sRGB, red: 0.0, green: 0.478, blue: 1.0, opacity: 1.0)),
+        PresetColor(id: "indigo", name: "Indigo", color: .indigo),
+        PresetColor(id: "purple", name: "Purple", color: .purple),
+        PresetColor(id: "teal", name: "Teal", color: .teal),
+        PresetColor(id: "green", name: "Emerald", color: .green),
+        PresetColor(id: "orange", name: "Amber", color: .orange),
+        PresetColor(id: "pink", name: "Rose", color: .pink)
+    ]
+    
+    private static let hexStorageKey = "app_custom_accent_hex"
+    private static let defaultHex = "#007AFF"
+    
+    var selectedColor: Color {
+        didSet {
+            guard !isUpdatingFromReset else { return }
+            if let hex = Self.hexString(from: selectedColor) {
+                UserDefaults.standard.set(hex, forKey: Self.hexStorageKey)
+            }
+        }
+    }
+    
+    var hasCustomColor: Bool {
+        UserDefaults.standard.string(forKey: Self.hexStorageKey) != nil
+    }
+    
+    private var isUpdatingFromReset = false
+    
+    private init() {
+        if let savedHex = UserDefaults.standard.string(forKey: Self.hexStorageKey),
+           let parsed = Self.color(fromHex: savedHex) {
+            self.selectedColor = parsed
+        } else {
+            self.selectedColor = Self.color(fromHex: Self.defaultHex) ?? .blue
+        }
+    }
+    
+    func resetToDefault() {
+        isUpdatingFromReset = true
+        UserDefaults.standard.removeObject(forKey: Self.hexStorageKey)
+        selectedColor = Self.color(fromHex: Self.defaultHex) ?? .blue
+        isUpdatingFromReset = false
+    }
+    
+    private static func hexString(from color: Color) -> String? {
+        guard let nsColor = NSColor(color).usingColorSpace(.sRGB) else { return nil }
+        let r = Int(round(nsColor.redComponent * 255))
+        let g = Int(round(nsColor.greenComponent * 255))
+        let b = Int(round(nsColor.blueComponent * 255))
+        let a = Int(round(nsColor.alphaComponent * 255))
+        return String(format: "#%02X%02X%02X%02X", r, g, b, a)
+    }
+    
+    private static func color(fromHex hex: String) -> Color? {
+        var cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if cleaned.hasPrefix("#") {
+            cleaned.removeFirst()
+        }
+        guard cleaned.count == 6 || cleaned.count == 8,
+              let value = UInt64(cleaned, radix: 16) else {
+            return nil
+        }
+        if cleaned.count == 6 {
+            let r = Double((value >> 16) & 0xFF) / 255.0
+            let g = Double((value >> 8) & 0xFF) / 255.0
+            let b = Double(value & 0xFF) / 255.0
+            return Color(.sRGB, red: r, green: g, blue: b, opacity: 1.0)
+        } else {
+            let r = Double((value >> 24) & 0xFF) / 255.0
+            let g = Double((value >> 16) & 0xFF) / 255.0
+            let b = Double((value >> 8) & 0xFF) / 255.0
+            let a = Double(value & 0xFF) / 255.0
+            return Color(.sRGB, red: r, green: g, blue: b, opacity: a)
+        }
+    }
 }
 
 enum AppMotion {
@@ -149,7 +239,7 @@ private struct CopyButtonStyleModifier: ViewModifier {
         if isProminent {
             content
                 .buttonStyle(.borderedProminent)
-                .tint(isCopied ? .green : .accentColor)
+                .tint(isCopied ? .green : AppThemeManager.shared.selectedColor)
                 .foregroundColor(.white)
         } else {
             content
@@ -165,6 +255,7 @@ private enum SidebarItem: String, Hashable, CaseIterable {
     case myColleges
     case sharedColleges
     case profile
+    case appSettings
     
     var title: String {
         switch self {
@@ -172,6 +263,7 @@ private enum SidebarItem: String, Hashable, CaseIterable {
         case .myColleges: return "My Colleges"
         case .sharedColleges: return "Shared Colleges"
         case .profile: return "Profile"
+        case .appSettings: return "App Settings"
         }
     }
     
@@ -181,12 +273,14 @@ private enum SidebarItem: String, Hashable, CaseIterable {
         case .myColleges: return "building.columns"
         case .sharedColleges: return "person.2"
         case .profile: return "person.crop.circle"
+        case .appSettings: return "gearshape"
         }
     }
 }
 
 struct MainNavigationView: View {
     var authVM = AuthViewModel.shared
+    var themeManager = AppThemeManager.shared
     @State private var selectedItem: SidebarItem? = nil
     @State private var hoveredItem: SidebarItem? = nil
     @State private var myCollegesResetId = UUID()
@@ -238,6 +332,7 @@ struct MainNavigationView: View {
                     
                     Section("Settings") {
                         sidebarRow(.profile, showsSetupBadge: authVM.needsUsernameSetup)
+                        sidebarRow(.appSettings)
                     }
                 }
                 .listStyle(.sidebar)
@@ -262,6 +357,10 @@ struct MainNavigationView: View {
                         case .profile:
                             NavigationStack {
                                 ProfileView()
+                            }
+                        case .appSettings:
+                            NavigationStack {
+                                AppPreferencesView()
                             }
                         case nil:
                             NavigationStack {
@@ -303,7 +402,7 @@ struct MainNavigationView: View {
                 SwiftUI.Group {
                     if isSelected {
                         Capsule()
-                            .fill(Color.accentColor)
+                            .fill(themeManager.selectedColor)
                             .matchedGeometryEffect(id: "sidebarActivePill", in: sidebarIndicatorNS)
                     } else {
                         Color.clear
@@ -313,7 +412,7 @@ struct MainNavigationView: View {
                 
                 Label(item.title, systemImage: item.systemImage)
                     .fontWeight(isSelected ? .semibold : .regular)
-                    .foregroundColor(isSelected ? .accentColor : .primary)
+                    .foregroundColor(isSelected ? themeManager.selectedColor : .primary)
                 
                 Spacer()
                 
@@ -334,7 +433,7 @@ struct MainNavigationView: View {
                 RoundedRectangle(cornerRadius: 7)
                     .fill(
                         isSelected
-                            ? Color.accentColor.opacity(0.14)
+                            ? themeManager.selectedColor.opacity(0.14)
                             : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
                     )
             )
@@ -370,12 +469,12 @@ struct HomeWelcomeView: View {
                 VStack(spacing: 12) {
                     ZStack {
                         Circle()
-                            .fill(Color.accentColor.opacity(0.12))
+                            .fill(AppThemeManager.shared.selectedColor.opacity(0.12))
                             .frame(width: 68, height: 68)
                         
                         Image(systemName: "graduationcap.fill")
                             .font(.system(size: 32))
-                            .foregroundColor(.accentColor)
+                            .foregroundColor(AppThemeManager.shared.selectedColor)
                     }
                     .padding(.top, 24)
                     
@@ -396,7 +495,7 @@ struct HomeWelcomeView: View {
                 VStack(spacing: 12) {
                     WelcomeInfoCard(
                         icon: "checklist",
-                        iconColor: .accentColor,
+                        iconColor: AppThemeManager.shared.selectedColor,
                         title: "Daily Tasks",
                         description: "Organize your schoolwork, daily deadlines, and personal to-dos in one focused planner."
                     )
@@ -508,7 +607,7 @@ struct ProfileView: View {
                 HStack(spacing: 16) {
                     Image(systemName: "person.crop.circle.fill")
                         .font(.system(size: 52))
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(AppThemeManager.shared.selectedColor)
                     
                     VStack(alignment: .leading, spacing: 4) {
                         if let uname = currentUsername {
@@ -591,7 +690,7 @@ struct ProfileView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "person.text.rectangle")
                             .font(.title3)
-                            .foregroundColor(.accentColor)
+                            .foregroundColor(AppThemeManager.shared.selectedColor)
                         Text("Account Identity")
                             .font(.title3)
                             .fontWeight(.semibold)
@@ -674,7 +773,7 @@ struct ProfileView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "person.2.circle")
                             .font(.title3)
-                            .foregroundColor(.accentColor)
+                            .foregroundColor(AppThemeManager.shared.selectedColor)
                         Text("Friend Code")
                             .font(.title3)
                             .fontWeight(.semibold)
@@ -747,7 +846,7 @@ struct ProfileView: View {
                         HStack(spacing: 8) {
                             Image(systemName: "hand.raised")
                                 .font(.title3)
-                                .foregroundColor(.accentColor)
+                                .foregroundColor(AppThemeManager.shared.selectedColor)
                             Text("Sharing Preferences")
                                 .font(.title3)
                                 .fontWeight(.semibold)
@@ -888,6 +987,120 @@ struct ProfileView: View {
 
 private nonisolated struct ShareUpdatePayload: Encodable, Sendable {
     let share_my_colleges: Bool
+}
+
+// MARK: - App Settings / Preferences View
+
+struct AppPreferencesView: View {
+    @Bindable var themeManager = AppThemeManager.shared
+    
+    var body: some View {
+        VStack(spacing: 0) {
+            DetailTabHeader(title: "App Settings")
+            
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "paintpalette")
+                                .font(.title3)
+                                .foregroundColor(themeManager.selectedColor)
+                            Text("Appearance")
+                                .font(.title3)
+                                .fontWeight(.semibold)
+                        }
+                        
+                        HStack(alignment: .center) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Accent Color")
+                                    .font(.headline)
+                                    .foregroundColor(.primary)
+                                Text("Customize the highlight color used for active tabs, buttons, and icons across ourUnis.")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            
+                            Spacer()
+                            
+                            ColorPicker("Accent Color", selection: $themeManager.selectedColor, supportsOpacity: false)
+                                .labelsHidden()
+                        }
+                        
+                        Divider()
+                        
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Presets")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                            
+                            HStack(spacing: 10) {
+                                ForEach(AppThemeManager.presets) { preset in
+                                    Button {
+                                        withAnimation(AppMotion.quick) {
+                                            themeManager.selectedColor = preset.color
+                                        }
+                                    } label: {
+                                        Circle()
+                                            .fill(preset.color)
+                                            .frame(width: 22, height: 22)
+                                            .overlay(
+                                                Circle()
+                                                    .stroke(Color.primary.opacity(0.18), lineWidth: 1)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(preset.name)
+                                }
+                                
+                                Spacer()
+                                
+                                Button("Reset to Default") {
+                                    withAnimation(AppMotion.quick) {
+                                        themeManager.resetToDefault()
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(!themeManager.hasCustomColor)
+                            }
+                        }
+                        
+                        Divider()
+                        
+                        HStack(spacing: 12) {
+                            Text("Preview:")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            
+                            Text("Active Badge")
+                                .font(.caption2)
+                                .fontWeight(.semibold)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(themeManager.selectedColor.opacity(0.14))
+                                .foregroundColor(themeManager.selectedColor)
+                                .clipShape(Capsule())
+                            
+                            Button("Sample Button") {}
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                        }
+                    }
+                    .padding(20)
+                    .background(Color(NSColor.controlBackgroundColor))
+                    .cornerRadius(12)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                    )
+                }
+                .padding(24)
+                .frame(maxWidth: 820, alignment: .leading)
+            }
+        }
+        .background(Color(NSColor.windowBackgroundColor))
+        .navigationTitle("App Settings")
+    }
 }
 
 // MARK: - Edit Username Sheet

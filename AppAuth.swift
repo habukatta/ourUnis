@@ -468,12 +468,12 @@ struct AuthView: View {
         VStack(spacing: 18) {
             ZStack {
                 Circle()
-                    .fill(Color.accentColor.opacity(0.12))
+                    .fill(AppThemeManager.shared.selectedColor.opacity(0.12))
                     .frame(width: 64, height: 64)
                 
                 Image(systemName: "envelope.badge.fill")
                     .font(.system(size: 28))
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(AppThemeManager.shared.selectedColor)
             }
             .padding(.top, 4)
             

@@ -785,7 +785,7 @@ struct CollegeDetailView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "calendar")
                             .font(.title3)
-                            .foregroundColor(.accentColor)
+                            .foregroundColor(AppThemeManager.shared.selectedColor)
                         Text("Application Timeline")
                             .font(.title3)
                             .fontWeight(.semibold)
@@ -874,7 +874,7 @@ struct CollegeDetailView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "flag.fill")
                             .font(.title3)
-                            .foregroundColor(.accentColor)
+                            .foregroundColor(AppThemeManager.shared.selectedColor)
                         Text("Application Status & Method")
                             .font(.title3)
                             .fontWeight(.semibold)
@@ -934,7 +934,7 @@ struct CollegeDetailView: View {
                         HStack(spacing: 8) {
                             Image(systemName: "checklist")
                                 .font(.title3)
-                                .foregroundColor(.accentColor)
+                                .foregroundColor(AppThemeManager.shared.selectedColor)
                             Text("Requirements & Checklist")
                                 .font(.title3)
                                 .fontWeight(.semibold)
@@ -1033,7 +1033,7 @@ struct CollegeDetailView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "note.text")
                             .font(.title3)
-                            .foregroundColor(.accentColor)
+                            .foregroundColor(AppThemeManager.shared.selectedColor)
                         Text("Notes & Details")
                             .font(.title3)
                             .fontWeight(.semibold)
