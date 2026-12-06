@@ -188,7 +188,7 @@ struct MainNavigationView: View {
                 }
             }
             
-            NavigationSplitView {
+            HSplitView {
                 List {
                     Section("Planner") {
                         sidebarRow(.tasks)
@@ -204,29 +204,38 @@ struct MainNavigationView: View {
                     }
                 }
                 .listStyle(.sidebar)
-                .navigationTitle("ourUnis")
-                .navigationSplitViewColumnWidth(ideal: 240)
-            } detail: {
+                .frame(minWidth: 200, idealWidth: 240, maxWidth: 320)
+                
+                // Stable detail pane keeps HSplitView divider steady while the inner .id(selectedItem) tears down any pushed NavigationStack
                 ZStack {
-                    switch selectedItem {
-                    case .tasks:
-                        AppTasksView()
-                    case .myColleges:
-                        MyCollegesView()
-                            .id(myCollegesResetId)
-                    case .sharedColleges:
-                        NavigationStack {
-                            ConnectionsView()
+                    ZStack {
+                        switch selectedItem {
+                        case .tasks:
+                            NavigationStack {
+                                AppTasksView()
+                            }
+                        case .myColleges:
+                            MyCollegesView()
+                                .id(myCollegesResetId)
+                        case .sharedColleges:
+                            NavigationStack {
+                                ConnectionsView()
+                            }
+                            .id(sharedCollegesResetId)
+                        case .profile:
+                            NavigationStack {
+                                ProfileView()
+                            }
+                        case nil:
+                            NavigationStack {
+                                HomeWelcomeView()
+                            }
                         }
-                        .id(sharedCollegesResetId)
-                    case .profile:
-                        ProfileView()
-                    case nil:
-                        HomeWelcomeView()
                     }
+                    .id(selectedItem)
+                    .transition(.opacity.combined(with: .offset(y: 4)))
                 }
-                .id(selectedItem)
-                .transition(.opacity.combined(with: .offset(y: 4)))
+                .frame(minWidth: 500, maxWidth: .infinity, maxHeight: .infinity)
                 .animation(AppMotion.transition, value: selectedItem)
             }
         }
