@@ -10,6 +10,7 @@ struct MyCollegesView: View {
     @State private var errorMessage: String? = nil
     @State private var searchText = ""
     @State private var filterProgress: String = "All"
+    @State private var selectedCollege: PrivateCollege? = nil
     
     var filteredColleges: [PrivateCollege] {
         colleges.filter { college in
@@ -20,9 +21,29 @@ struct MyCollegesView: View {
     }
     
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                DetailTabHeader(title: "My Colleges") {
+        SwiftUI.Group {
+            if let college = selectedCollege {
+                CollegeDetailView(
+                    college: college,
+                    onUpdate: { updated in
+                        try await updateCollege(updated)
+                        await MainActor.run {
+                            self.selectedCollege = updated
+                        }
+                    },
+                    onDelete: { toDelete in
+                        await deleteCollege(toDelete)
+                    },
+                    onBack: {
+                        withAnimation(AppMotion.quick) {
+                            self.selectedCollege = nil
+                        }
+                    }
+                )
+                .id(college.id)
+            } else {
+                VStack(spacing: 0) {
+                    DetailTabHeader(title: "My Colleges") {
                     HStack(spacing: 8) {
                         HStack(spacing: 6) {
                             Image(systemName: "magnifyingglass")
@@ -118,17 +139,19 @@ struct MyCollegesView: View {
                     List {
                         let todayStart = Calendar.current.startOfDay(for: Date())
                         ForEach(filteredColleges) { college in
-                            NavigationLink(destination: CollegeDetailView(
-                                college: college,
-                                onUpdate: { updated in
-                                    try await updateCollege(updated)
-                                },
-                                onDelete: { toDelete in
-                                    await deleteCollege(toDelete)
+                            Button {
+                                withAnimation(AppMotion.quick) {
+                                    selectedCollege = college
                                 }
-                            )) {
-                                CollegeRowView(college: college, todayStart: todayStart)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    CollegeRowView(college: college, todayStart: todayStart)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary.opacity(0.6))
+                                }
                             }
+                            .buttonStyle(.plain)
                             .id(college.id)
                             .contextMenu {
                                 Button(role: .destructive) {
@@ -142,16 +165,16 @@ struct MyCollegesView: View {
                     .listStyle(.inset)
                     .scrollContentBackground(.hidden)
                 }
-            }
-            .background(Color(NSColor.windowBackgroundColor))
-            .navigationTitle("My Colleges")
-            .task {
-                await fetchColleges()
-            }
-            .sheet(isPresented: $showingAddCollege) {
-                AddCollegeView { newCollege in
-                    try await addCollege(newCollege)
                 }
+            }
+        }
+        .background(Color(NSColor.windowBackgroundColor))
+        .task {
+            await fetchColleges()
+        }
+        .sheet(isPresented: $showingAddCollege) {
+            AddCollegeView { newCollege in
+                try await addCollege(newCollege)
             }
         }
     }
@@ -716,6 +739,7 @@ struct CollegeDetailView: View {
     @State var college: PrivateCollege
     var onUpdate: (PrivateCollege) async throws -> Void
     var onDelete: (PrivateCollege) async -> Bool
+    var onBack: (() -> Void)? = nil
     
     @State private var showingEditSheet = false
     @State private var showingDeleteConfirm = false
@@ -729,7 +753,18 @@ struct CollegeDetailView: View {
     }
     
     var body: some View {
-        ScrollView {
+        VStack(spacing: 0) {
+            DetailTabHeader(title: college.name, backTitle: "My Colleges", onBack: onBack) {
+                Button {
+                    showingEditSheet = true
+                } label: {
+                    Label("Edit", systemImage: "pencil")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            
+            ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 // Header card
                 HStack(alignment: .center) {
@@ -1087,17 +1122,9 @@ struct CollegeDetailView: View {
                 .padding(.top, 8)
             }
             .padding(20)
-        }
-        .navigationTitle(college.name)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showingEditSheet = true
-                } label: {
-                    Label("Edit", systemImage: "pencil")
-                }
             }
         }
+        .background(Color(NSColor.windowBackgroundColor))
         .sheet(isPresented: $showingEditSheet) {
             EditCollegeView(college: college) { updated in
                 try await onUpdate(updated)
@@ -1113,7 +1140,11 @@ struct CollegeDetailView: View {
                 Task {
                     let deleted = await onDelete(college)
                     if deleted {
-                        dismiss()
+                        if let onBack {
+                            onBack()
+                        } else {
+                            dismiss()
+                        }
                     } else {
                         errorMessage = "Failed to delete \(college.name). Please try again."
                     }

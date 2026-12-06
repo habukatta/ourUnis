@@ -196,19 +196,44 @@ struct CopyCodeButton: View {
 
 struct DetailTabHeader<Trailing: View>: View {
     let title: String
+    let backTitle: String?
+    let onBack: (() -> Void)?
     @ViewBuilder var trailing: () -> Trailing
     
-    init(title: String, @ViewBuilder trailing: @escaping () -> Trailing) {
+    init(
+        title: String,
+        backTitle: String? = nil,
+        onBack: (() -> Void)? = nil,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
         self.title = title
+        self.backTitle = backTitle
+        self.onBack = onBack
         self.trailing = trailing
     }
     
     var body: some View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
+                if let onBack {
+                    Button(action: onBack) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(backTitle ?? "Back")
+                                .font(.subheadline)
+                                .fontWeight(.medium)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                
                 Text(title)
                     .font(.system(size: 22, weight: .bold))
                     .foregroundColor(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 
                 Spacer(minLength: 12)
                 
@@ -224,8 +249,8 @@ struct DetailTabHeader<Trailing: View>: View {
 }
 
 extension DetailTabHeader where Trailing == EmptyView {
-    init(title: String) {
-        self.init(title: title) {
+    init(title: String, backTitle: String? = nil, onBack: (() -> Void)? = nil) {
+        self.init(title: title, backTitle: backTitle, onBack: onBack) {
             EmptyView()
         }
     }
@@ -338,34 +363,24 @@ struct MainNavigationView: View {
                 .listStyle(.sidebar)
                 .frame(minWidth: 205, idealWidth: 215, maxWidth: 245)
                 
-                // Stable detail pane keeps HSplitView divider steady while the inner .id(selectedItem) tears down any pushed NavigationStack
+                // Stable detail pane keeps HSplitView divider steady and avoids NavigationStack hoisting toolbars into NSWindow across the split boundary
                 ZStack {
                     ZStack {
                         switch selectedItem {
                         case .tasks:
-                            NavigationStack {
-                                AppTasksView()
-                            }
+                            AppTasksView()
                         case .myColleges:
                             MyCollegesView()
                                 .id(myCollegesResetId)
                         case .sharedColleges:
-                            NavigationStack {
-                                ConnectionsView()
-                            }
-                            .id(sharedCollegesResetId)
+                            ConnectionsView()
+                                .id(sharedCollegesResetId)
                         case .profile:
-                            NavigationStack {
-                                ProfileView()
-                            }
+                            ProfileView()
                         case .appSettings:
-                            NavigationStack {
-                                AppPreferencesView()
-                            }
+                            AppPreferencesView()
                         case nil:
-                            NavigationStack {
-                                HomeWelcomeView()
-                            }
+                            HomeWelcomeView()
                         }
                     }
                     .id(selectedItem)
@@ -543,7 +558,6 @@ struct HomeWelcomeView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Color(NSColor.windowBackgroundColor))
-        .navigationTitle("ourUnis")
     }
 }
 
@@ -952,7 +966,6 @@ struct ProfileView: View {
             }
         }
         .background(Color(NSColor.windowBackgroundColor))
-        .navigationTitle("Profile")
         .sheet(isPresented: $showingEditUsername) {
             EditUsernameSheet(currentUsername: currentUsername ?? "")
         }
@@ -1110,7 +1123,6 @@ struct AppPreferencesView: View {
             }
         }
         .background(Color(NSColor.windowBackgroundColor))
-        .navigationTitle("App Settings")
     }
 }
 

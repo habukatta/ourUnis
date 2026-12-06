@@ -88,7 +88,6 @@ struct AppTasksView: View {
             .scrollContentBackground(.hidden)
         }
         .background(Color(NSColor.windowBackgroundColor))
-        .navigationTitle("Daily Tasks")
         .task {
             await fetchTasks()
         }

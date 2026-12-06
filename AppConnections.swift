@@ -758,6 +758,20 @@ private nonisolated struct ConnectionAcceptPayload: Encodable, Sendable {
 
 // MARK: - Connections View
 
+private enum ConnectionsSubViewDestination: Identifiable, Hashable {
+    case connection(Connection)
+    case group(Group, userRole: String)
+    
+    var id: String {
+        switch self {
+        case .connection(let conn):
+            return "conn-\(conn.id?.uuidString ?? "\(conn.user1Id.uuidString)-\(conn.user2Id.uuidString)")"
+        case .group(let grp, _):
+            return "group-\(grp.id?.uuidString ?? grp.joinCode)"
+        }
+    }
+}
+
 struct ConnectionsView: View {
     @State private var connections: [Connection] = []
     @State private var friendProfiles: [UUID: PeerProfile] = [:]
@@ -774,6 +788,9 @@ struct ConnectionsView: View {
     @State private var groupsErrorMessage: String?
     @State private var showingCreateGroupSheet = false
     @State private var showingJoinGroupSheet = false
+    
+    // In-pane detail navigation state (avoids macOS NavigationStack hoisting toolbar across HSplitView divider)
+    @State private var activeDestination: ConnectionsSubViewDestination? = nil
     
     private var myId: UUID? {
         AuthViewModel.shared.currentProfile?.id
@@ -796,6 +813,55 @@ struct ConnectionsView: View {
     }
     
     var body: some View {
+        SwiftUI.Group {
+            if let destination = activeDestination {
+                switch destination {
+                case .connection(let conn):
+                    SharedCollegesView(connection: conn) {
+                        withAnimation(AppMotion.quick) {
+                            activeDestination = nil
+                        }
+                    }
+                    .id(destination.id)
+                case .group(let grp, let role):
+                    GroupDetailView(group: grp, userRole: role) {
+                        withAnimation(AppMotion.quick) {
+                            activeDestination = nil
+                        }
+                    }
+                    .id(destination.id)
+                }
+            } else {
+                connectionsRootView
+            }
+        }
+        .background(Color(NSColor.windowBackgroundColor))
+        .task {
+            async let connectionsTask: Void = fetchConnections()
+            async let groupsTask: Void = fetchGroups()
+            _ = await (connectionsTask, groupsTask)
+        }
+        .sheet(isPresented: $showingAddFriendSheet) {
+            AddFriendSheet {
+                await fetchConnections()
+            }
+        }
+        .sheet(isPresented: $showingCreateGroupSheet) {
+            CreateGroupSheet { newGroup in
+                await MainActor.run {
+                    groups.insert(newGroup, at: 0)
+                }
+                await fetchGroups()
+            }
+        }
+        .sheet(isPresented: $showingJoinGroupSheet) {
+            JoinGroupSheet {
+                await fetchGroups()
+            }
+        }
+    }
+    
+    private var connectionsRootView: some View {
         VStack(spacing: 0) {
             DetailTabHeader(title: "Shared Colleges") {
                 Button {
@@ -953,7 +1019,11 @@ struct ConnectionsView: View {
                     } else if !acceptedConnections.isEmpty {
                         VStack(spacing: 8) {
                             ForEach(acceptedConnections) { conn in
-                                NavigationLink(destination: SharedCollegesView(connection: conn)) {
+                                Button {
+                                    withAnimation(AppMotion.quick) {
+                                        activeDestination = .connection(conn)
+                                    }
+                                } label: {
                                     HStack(spacing: 12) {
                                         Image(systemName: "person.circle.fill")
                                             .font(.title2)
@@ -1065,7 +1135,11 @@ struct ConnectionsView: View {
                     } else {
                         VStack(spacing: 8) {
                             ForEach(groups) { grp in
-                                NavigationLink(destination: GroupDetailView(group: grp, userRole: userRole(for: grp))) {
+                                Button {
+                                    withAnimation(AppMotion.quick) {
+                                        activeDestination = .group(grp, userRole: userRole(for: grp))
+                                    }
+                                } label: {
                                     HStack(spacing: 12) {
                                         Image(systemName: "person.2.circle.fill")
                                             .font(.title2)
@@ -1128,31 +1202,6 @@ struct ConnectionsView: View {
             }
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .background(Color(NSColor.windowBackgroundColor))
-        .navigationTitle("Shared Colleges")
-        .task {
-            async let connectionsTask: Void = fetchConnections()
-            async let groupsTask: Void = fetchGroups()
-            _ = await (connectionsTask, groupsTask)
-        }
-        .sheet(isPresented: $showingAddFriendSheet) {
-            AddFriendSheet {
-                await fetchConnections()
-            }
-        }
-        .sheet(isPresented: $showingCreateGroupSheet) {
-            CreateGroupSheet { newGroup in
-                await MainActor.run {
-                    groups.insert(newGroup, at: 0)
-                }
-                await fetchGroups()
-            }
-        }
-        .sheet(isPresented: $showingJoinGroupSheet) {
-            JoinGroupSheet {
-                await fetchGroups()
             }
         }
     }
@@ -1762,6 +1811,7 @@ struct JoinGroupSheet: View {
 
 struct GroupDetailView: View {
     var userRole: String = "Member"
+    var onBack: (() -> Void)? = nil
     
     @State private var group: Group
     @State private var groupColleges: [GroupCollege] = []
@@ -1790,8 +1840,9 @@ struct GroupDetailView: View {
     
     @State private var resolvedUserId: UUID?
     
-    init(group: Group, userRole: String = "Member") {
+    init(group: Group, userRole: String = "Member", onBack: (() -> Void)? = nil) {
         self.userRole = userRole
+        self.onBack = onBack
         _group = State(initialValue: group)
     }
     
@@ -1803,6 +1854,28 @@ struct GroupDetailView: View {
     
     var body: some View {
         VStack(spacing: 0) {
+            DetailTabHeader(title: group.name, backTitle: "Shared Colleges", onBack: onBack) {
+                HStack(spacing: 8) {
+                    Button {
+                        Task { await fetchAllGroupData() }
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isLoading)
+                    
+                    Button {
+                        showingAddCollegeSheet = true
+                    } label: {
+                        Label("Add College", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(isRemovedFromGroup)
+                }
+            }
+            
             // Group Header Card with Join Code
             HStack(spacing: 12) {
                 Image(systemName: "person.2.circle.fill")
@@ -1947,27 +2020,10 @@ struct GroupDetailView: View {
                     }
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
-        .navigationTitle(group.name)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showingAddCollegeSheet = true
-                } label: {
-                    Label("Add College", systemImage: "plus")
-                }
-                .disabled(isRemovedFromGroup)
-            }
-            ToolbarItem(placement: .automatic) {
-                Button {
-                    Task { await fetchAllGroupData() }
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-                .disabled(isLoading)
-            }
-        }
+        .background(Color(NSColor.windowBackgroundColor))
         .task {
             async let groupDataTask: Void = fetchAllGroupData()
             async let privateCollegesTask: Void = fetchMyPrivateColleges()
@@ -3417,6 +3473,7 @@ struct AddGroupCollegeSheet: View {
 
 struct SharedCollegesView: View {
     let connection: Connection
+    var onBack: (() -> Void)? = nil
     
     @State private var sharedColleges: [SharedCollege] = []
     @State private var progressList: [SharedCollegeProgress] = []
@@ -3460,6 +3517,27 @@ struct SharedCollegesView: View {
     
     var body: some View {
         VStack(spacing: 0) {
+            DetailTabHeader(title: "Shared Colleges with \(friendDisplayName)", backTitle: "Shared Colleges", onBack: onBack) {
+                HStack(spacing: 8) {
+                    Button {
+                        Task { await fetchSharedCollegesData() }
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isLoading)
+                    
+                    Button {
+                        showingAddCollegeSheet = true
+                    } label: {
+                        Label("Add College", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
+            
             // Friend / Connection Header with "View Profile"
             HStack(spacing: 12) {
                 Image(systemName: "person.2.circle.fill")
@@ -3580,26 +3658,10 @@ struct SharedCollegesView: View {
                     }
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
-        .navigationTitle("Shared Colleges with \(friendDisplayName)")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showingAddCollegeSheet = true
-                } label: {
-                    Label("Add College", systemImage: "plus")
-                }
-            }
-            ToolbarItem(placement: .automatic) {
-                Button {
-                    Task { await fetchSharedCollegesData() }
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-                .disabled(isLoading)
-            }
-        }
+        .background(Color(NSColor.windowBackgroundColor))
         .task {
             _ = try? await resolveCurrentUserId()
             async let sharedDataTask: Void = fetchSharedCollegesData()
