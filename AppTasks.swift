@@ -119,10 +119,15 @@ struct AppTasksView: View {
     }
     
     private func addTask(_ task: TaskItem) async throws {
-        var taskToInsert = task
-        if taskToInsert.userId == nil {
-            taskToInsert.userId = await resolveUserId()
+        guard let uid = await resolveUserId() else {
+            throw NSError(
+                domain: "AppTasks",
+                code: 401,
+                userInfo: [NSLocalizedDescriptionKey: "Unable to verify your signed-in account."]
+            )
         }
+        var taskToInsert = task
+        taskToInsert.userId = uid
         
         let insertedTask: TaskItem = try await SupabaseManager.client
             .from("tasks")
@@ -138,35 +143,106 @@ struct AppTasksView: View {
     }
     
     private func updateTask(_ task: TaskItem) async throws {
-        guard let id = task.id else { return }
+        guard let id = task.id else {
+            throw NSError(
+                domain: "AppTasks",
+                code: 400,
+                userInfo: [NSLocalizedDescriptionKey: "Task ID is missing."]
+            )
+        }
+        guard let uid = await resolveUserId() else {
+            throw NSError(
+                domain: "AppTasks",
+                code: 401,
+                userInfo: [NSLocalizedDescriptionKey: "Unable to verify your signed-in account."]
+            )
+        }
         
-        let updatedTask: TaskItem = try await SupabaseManager.client
-            .from("tasks")
-            .update(task)
-            .eq("id", value: id)
-            .select()
-            .single()
-            .execute()
-            .value
+        let previousIndex = tasks.firstIndex(where: { $0.id == id })
+        let previousTask = previousIndex.map { tasks[$0] }
         
+        // Optimistic UI update
         await MainActor.run {
-            if let index = tasks.firstIndex(where: { $0.id == id }) {
-                tasks[index] = updatedTask
+            errorMessage = nil
+            if let index = previousIndex {
+                tasks[index] = task
             }
+        }
+        
+        let payload = TaskMutableUpdate(from: task)
+        
+        do {
+            let updatedRows: [TaskItem] = try await SupabaseManager.client
+                .from("tasks")
+                .update(payload)
+                .eq("id", value: id)
+                .eq("user_id", value: uid)
+                .select()
+                .execute()
+                .value
+            
+            guard let updatedTask = updatedRows.first else {
+                throw NSError(
+                    domain: "AppTasks",
+                    code: 403,
+                    userInfo: [NSLocalizedDescriptionKey: "Task could not be updated (not found or permission denied)."]
+                )
+            }
+            
+            await MainActor.run {
+                if let index = tasks.firstIndex(where: { $0.id == id }) {
+                    tasks[index] = updatedTask
+                }
+            }
+        } catch {
+            // Rollback optimistic update on failure or 0 affected rows
+            await MainActor.run {
+                if let index = tasks.firstIndex(where: { $0.id == id }), let previousTask {
+                    tasks[index] = previousTask
+                }
+                errorMessage = "Failed to update task: \(error.localizedDescription)"
+            }
+            throw error
         }
     }
     
     private func toggleTask(_ task: TaskItem) async {
         guard let id = task.id else { return }
+        guard let uid = await resolveUserId() else {
+            await MainActor.run {
+                errorMessage = "Unable to verify your signed-in account."
+            }
+            return
+        }
+        
+        let previousCompleted = task.isCompleted
+        let targetCompleted = !previousCompleted
+        
+        // Optimistic UI toggle
+        await MainActor.run {
+            errorMessage = nil
+            if let index = tasks.firstIndex(where: { $0.id == id }) {
+                tasks[index].isCompleted = targetCompleted
+            }
+        }
+        
         do {
-            let updatedTask: TaskItem = try await SupabaseManager.client
+            let updatedRows: [TaskItem] = try await SupabaseManager.client
                 .from("tasks")
-                .update(["is_completed": !task.isCompleted])
+                .update(["is_completed": targetCompleted])
                 .eq("id", value: id)
+                .eq("user_id", value: uid)
                 .select()
-                .single()
                 .execute()
                 .value
+            
+            guard let updatedTask = updatedRows.first else {
+                throw NSError(
+                    domain: "AppTasks",
+                    code: 403,
+                    userInfo: [NSLocalizedDescriptionKey: "Task could not be updated (not found or permission denied)."]
+                )
+            }
             
             await MainActor.run {
                 if let index = tasks.firstIndex(where: { $0.id == id }) {
@@ -175,7 +251,11 @@ struct AppTasksView: View {
             }
         } catch {
             print("Error toggling task: \(error)")
+            // Rollback optimistic toggle on failure or 0 affected rows
             await MainActor.run {
+                if let index = tasks.firstIndex(where: { $0.id == id }) {
+                    tasks[index].isCompleted = previousCompleted
+                }
                 errorMessage = "Failed to toggle task: \(error.localizedDescription)"
             }
         }
@@ -183,22 +263,95 @@ struct AppTasksView: View {
     
     private func deleteTask(_ task: TaskItem) async {
         guard let id = task.id else { return }
+        guard let uid = await resolveUserId() else {
+            await MainActor.run {
+                errorMessage = "Unable to verify your signed-in account."
+            }
+            return
+        }
+        
+        let snapshot: (index: Int, item: TaskItem)? = await MainActor.run {
+            errorMessage = nil
+            guard let index = tasks.firstIndex(where: { $0.id == id }) else { return nil }
+            let existing = tasks[index]
+            tasks.remove(at: index)
+            return (index, existing)
+        }
+        
         do {
-            try await SupabaseManager.client
+            let deletedRows: [TaskItem] = try await SupabaseManager.client
                 .from("tasks")
                 .delete()
                 .eq("id", value: id)
+                .eq("user_id", value: uid)
+                .select()
                 .execute()
+                .value
             
-            await MainActor.run {
-                tasks.removeAll { $0.id == id }
+            guard !deletedRows.isEmpty else {
+                throw NSError(
+                    domain: "AppTasks",
+                    code: 403,
+                    userInfo: [NSLocalizedDescriptionKey: "Task could not be deleted (not found or permission denied)."]
+                )
             }
         } catch {
             print("Error deleting task: \(error)")
+            // Rollback optimistic removal on failure or 0 affected rows
             await MainActor.run {
+                if let snapshot, !tasks.contains(where: { $0.id == id }) {
+                    tasks.insert(snapshot.item, at: min(snapshot.index, tasks.count))
+                }
                 errorMessage = "Failed to delete task: \(error.localizedDescription)"
             }
         }
+    }
+}
+
+private nonisolated struct TaskMutableUpdate: Encodable, Sendable {
+    let title: String
+    let notes: String?
+    let dueDate: Date?
+    let isCompleted: Bool
+    let category: String
+    let priority: Int
+    
+    enum CodingKeys: String, CodingKey {
+        case title
+        case notes
+        case dueDate = "due_date"
+        case isCompleted = "is_completed"
+        case category
+        case priority
+    }
+    
+    init(from task: TaskItem) {
+        self.title = task.title
+        self.notes = task.notes
+        self.dueDate = task.dueDate
+        self.isCompleted = task.isCompleted
+        self.category = task.category
+        self.priority = task.priority
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(title, forKey: .title)
+        if let notes {
+            try container.encode(notes, forKey: .notes)
+        } else {
+            try container.encodeNil(forKey: .notes)
+        }
+        if let dueDate {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime]
+            try container.encode(formatter.string(from: dueDate), forKey: .dueDate)
+        } else {
+            try container.encodeNil(forKey: .dueDate)
+        }
+        try container.encode(isCompleted, forKey: .isCompleted)
+        try container.encode(category, forKey: .category)
+        try container.encode(priority, forKey: .priority)
     }
 }
 

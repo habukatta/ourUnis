@@ -202,22 +202,52 @@ struct MyCollegesView: View {
                 userInfo: [NSLocalizedDescriptionKey: "Unable to verify your signed-in account."]
             )
         }
+        
+        let previousIndex = colleges.firstIndex(where: { $0.id == id })
+        let previousCollege = previousIndex.map { colleges[$0] }
+        
+        // Optimistic UI update
+        await MainActor.run {
+            errorMessage = nil
+            if let index = previousIndex {
+                colleges[index] = college
+            }
+        }
+        
         let payload = PrivateCollegeMutableUpdate(from: college)
         
-        let updated: PrivateCollege = try await SupabaseManager.client
-            .from("private_colleges")
-            .update(payload)
-            .eq("id", value: id)
-            .eq("user_id", value: userId)
-            .select()
-            .single()
-            .execute()
-            .value
-        
-        await MainActor.run {
-            if let index = colleges.firstIndex(where: { $0.id == id }) {
-                colleges[index] = updated
+        do {
+            let updatedRows: [PrivateCollege] = try await SupabaseManager.client
+                .from("private_colleges")
+                .update(payload)
+                .eq("id", value: id)
+                .eq("user_id", value: userId)
+                .select()
+                .execute()
+                .value
+            
+            guard let updated = updatedRows.first else {
+                throw NSError(
+                    domain: "AppColleges",
+                    code: 403,
+                    userInfo: [NSLocalizedDescriptionKey: "College could not be updated (not found or permission denied)."]
+                )
             }
+            
+            await MainActor.run {
+                if let index = colleges.firstIndex(where: { $0.id == id }) {
+                    colleges[index] = updated
+                }
+            }
+        } catch {
+            // Rollback optimistic update on failure or 0 affected rows
+            await MainActor.run {
+                if let index = colleges.firstIndex(where: { $0.id == id }), let previousCollege {
+                    colleges[index] = previousCollege
+                }
+                errorMessage = "Failed to update college: \(error.localizedDescription)"
+            }
+            throw error
         }
     }
     
@@ -230,23 +260,44 @@ struct MyCollegesView: View {
             }
             return false
         }
+        
+        let snapshot: (index: Int, item: PrivateCollege)? = await MainActor.run {
+            errorMessage = nil
+            guard let index = colleges.firstIndex(where: { $0.id == id }) else { return nil }
+            let existing = colleges[index]
+            withAnimation(.easeInOut(duration: 0.2)) {
+                colleges.remove(at: index)
+            }
+            return (index, existing)
+        }
+        
         do {
-            try await SupabaseManager.client
+            let deletedRows: [PrivateCollege] = try await SupabaseManager.client
                 .from("private_colleges")
                 .delete()
                 .eq("id", value: id)
                 .eq("user_id", value: userId)
+                .select()
                 .execute()
+                .value
             
-            await MainActor.run {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    colleges.removeAll { $0.id == id }
-                }
+            guard !deletedRows.isEmpty else {
+                throw NSError(
+                    domain: "AppColleges",
+                    code: 403,
+                    userInfo: [NSLocalizedDescriptionKey: "College could not be deleted (not found or permission denied)."]
+                )
             }
             return true
         } catch {
             print("Error deleting college: \(error)")
+            // Rollback optimistic removal on failure or 0 affected rows
             await MainActor.run {
+                if let snapshot, !colleges.contains(where: { $0.id == id }) {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        colleges.insert(snapshot.item, at: min(snapshot.index, colleges.count))
+                    }
+                }
                 errorMessage = "Failed to delete college: \(error.localizedDescription)"
             }
             return false
@@ -1030,23 +1081,29 @@ struct CollegeDetailView: View {
     }
     
     private func updateProgressStatus(_ newStatus: String) async {
+        let previous = college
         var updated = college
         updated.progressStatus = newStatus
+        self.college = updated
+        self.errorMessage = nil
         do {
             try await onUpdate(updated)
-            self.college = updated
         } catch {
+            self.college = previous
             errorMessage = "Failed to update status: \(error.localizedDescription)"
         }
     }
     
     private func updateCommonAppStatus(_ newStatus: String) async {
+        let previous = college
         var updated = college
         updated.commonAppStatus = newStatus
+        self.college = updated
+        self.errorMessage = nil
         do {
             try await onUpdate(updated)
-            self.college = updated
         } catch {
+            self.college = previous
             errorMessage = "Failed to update Common App status: \(error.localizedDescription)"
         }
     }
@@ -1055,12 +1112,15 @@ struct CollegeDetailView: View {
         var items = requirementsList
         guard index < items.count else { return }
         items[index].isCompleted.toggle()
+        let previous = college
         var updated = college
         updated.requirements = RequirementItem.format(items)
+        self.college = updated
+        self.errorMessage = nil
         do {
             try await onUpdate(updated)
-            self.college = updated
         } catch {
+            self.college = previous
             errorMessage = "Failed to save checklist: \(error.localizedDescription)"
         }
     }
@@ -1069,12 +1129,15 @@ struct CollegeDetailView: View {
         var items = requirementsList
         guard index < items.count else { return }
         items.remove(at: index)
+        let previous = college
         var updated = college
         updated.requirements = items.isEmpty ? nil : RequirementItem.format(items)
+        self.college = updated
+        self.errorMessage = nil
         do {
             try await onUpdate(updated)
-            self.college = updated
         } catch {
+            self.college = previous
             errorMessage = "Failed to update requirements: \(error.localizedDescription)"
         }
     }
@@ -1084,13 +1147,18 @@ struct CollegeDetailView: View {
         guard !trimmed.isEmpty else { return }
         var items = requirementsList
         items.append(RequirementItem(title: trimmed, isCompleted: false))
+        let previous = college
+        let previousInput = newRequirementTitle
         var updated = college
         updated.requirements = RequirementItem.format(items)
+        self.college = updated
+        self.newRequirementTitle = ""
+        self.errorMessage = nil
         do {
             try await onUpdate(updated)
-            self.college = updated
-            newRequirementTitle = ""
         } catch {
+            self.college = previous
+            self.newRequirementTitle = previousInput
             errorMessage = "Failed to add requirement: \(error.localizedDescription)"
         }
     }
@@ -1105,12 +1173,15 @@ struct CollegeDetailView: View {
             RequirementItem(title: "SAT / ACT Scores (if submitting)", isCompleted: false),
             RequirementItem(title: "FAFSA & CSS Profile", isCompleted: false)
         ]
+        let previous = college
         var updated = college
         updated.requirements = RequirementItem.format(defaults)
+        self.college = updated
+        self.errorMessage = nil
         do {
             try await onUpdate(updated)
-            self.college = updated
         } catch {
+            self.college = previous
             errorMessage = "Failed to load requirements template: \(error.localizedDescription)"
         }
     }

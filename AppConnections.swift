@@ -157,6 +157,7 @@ enum GroupsServiceError: LocalizedError {
     case groupNotFound
     case invalidJoinCode
     case missingId
+    case deleteNotAllowed
     
     var errorDescription: String? {
         switch self {
@@ -168,6 +169,8 @@ enum GroupsServiceError: LocalizedError {
             return "Invalid group join code. Please check the code and try again."
         case .missingId:
             return "Item ID is missing."
+        case .deleteNotAllowed:
+            return "You do not have permission to remove this college, or it was already removed."
         }
     }
 }
@@ -242,6 +245,18 @@ enum GroupsService {
             .value
         
         return groups
+    }
+    
+    /// Fetches a single group row so mutable fields like `join_code` and `name` stay current.
+    static func fetchGroup(groupId: UUID) async throws -> Group? {
+        let groups: [Group] = try await SupabaseManager.client
+            .from("groups")
+            .select()
+            .eq("id", value: groupId)
+            .limit(1)
+            .execute()
+            .value
+        return groups.first
     }
     
     // MARK: 4. Fetch Members of a Group
@@ -334,11 +349,17 @@ enum GroupsService {
     
     // MARK: 8. Delete a Group College
     static func deleteGroupCollege(id: UUID) async throws {
-        try await SupabaseManager.client
+        let deletedRows: [GroupCollege] = try await SupabaseManager.client
             .from("group_colleges")
             .delete()
             .eq("id", value: id)
+            .select()
             .execute()
+            .value
+        
+        guard !deletedRows.isEmpty else {
+            throw GroupsServiceError.deleteNotAllowed
+        }
     }
     
     // MARK: 9. Fetch Group College Progress for a College
@@ -1649,9 +1670,9 @@ struct JoinGroupSheet: View {
 // MARK: - Group Detail View (Group Shared Colleges Screen)
 
 struct GroupDetailView: View {
-    let group: Group
     var userRole: String = "Member"
     
+    @State private var group: Group
     @State private var groupColleges: [GroupCollege] = []
     @State private var progressList: [GroupCollegeProgress] = []
     @State private var votesList: [GroupCollegeVote] = []
@@ -1676,6 +1697,11 @@ struct GroupDetailView: View {
     @State private var isVoteInFlight: [UUID: Bool] = [:]
     
     @State private var resolvedUserId: UUID?
+    
+    init(group: Group, userRole: String = "Member") {
+        self.userRole = userRole
+        _group = State(initialValue: group)
+    }
     
     var myId: UUID? {
         AuthViewModel.shared.currentProfile?.id
@@ -1812,6 +1838,7 @@ struct GroupDetailView: View {
                             myVoteValue: getMyVoteValue(for: college),
                             isVoteDisabled: isRemovedFromGroup || isVoteInFlight[college.id ?? UUID()] == true,
                             isReadOnly: isRemovedFromGroup,
+                            canDelete: canDeleteGroupCollege(college),
                             onSelectMyInterest: { col, level in
                                 setMyInterestOptimistic(for: col, interestLevel: level)
                             },
@@ -1934,6 +1961,9 @@ struct GroupDetailView: View {
         do {
             let currentUid = try? await resolveCurrentUserId()
             
+            // 0. Refresh group row so rotated join codes and updated metadata stay current
+            let fetchedGroup = try await GroupsService.fetchGroup(groupId: gid)
+            
             // 1. Colleges
             let fetchedColleges = try await GroupsService.fetchGroupColleges(groupId: gid)
             let collegeIds = fetchedColleges.compactMap(\.id)
@@ -1953,6 +1983,9 @@ struct GroupDetailView: View {
             } ?? false
             
             await MainActor.run {
+                if let fetchedGroup {
+                    self.group = fetchedGroup
+                }
                 self.groupColleges = fetchedColleges
                 self.groupMembers = fetchedMembers
                 self.memberProfiles = fetchedProfiles
@@ -2007,6 +2040,11 @@ struct GroupDetailView: View {
         }
     }
     
+    private func canDeleteGroupCollege(_ college: GroupCollege) -> Bool {
+        guard !isRemovedFromGroup, let uid = myId else { return false }
+        return group.createdBy == uid || college.addedBy == uid
+    }
+    
     private func deleteGroupCollege(_ college: GroupCollege) async {
         guard let id = college.id else {
             await MainActor.run {
@@ -2014,17 +2052,44 @@ struct GroupDetailView: View {
             }
             return
         }
+        guard canDeleteGroupCollege(college) else {
+            await MainActor.run {
+                self.errorMessage = GroupsServiceError.deleteNotAllowed.errorDescription
+            }
+            return
+        }
+        
+        let previousIndex = groupColleges.firstIndex(where: { $0.id == id })
+        let removedProgress = progressList.filter { $0.groupCollegeId == id }
+        let removedVotes = votesList.filter { $0.groupCollegeId == id }
+        
+        // Optimistic UI removal for instant feedback
+        await MainActor.run {
+            self.errorMessage = nil
+            withAnimation(.easeInOut(duration: 0.2)) {
+                self.groupColleges.removeAll(where: { $0.id == id })
+                self.progressList.removeAll(where: { $0.groupCollegeId == id })
+                self.votesList.removeAll(where: { $0.groupCollegeId == id })
+            }
+        }
+        
         do {
             try await GroupsService.deleteGroupCollege(id: id)
+        } catch {
+            // Rollback local state if the DB rejected the delete or affected 0 rows
             await MainActor.run {
                 withAnimation(.easeInOut(duration: 0.2)) {
-                    self.groupColleges.removeAll(where: { $0.id == id })
-                    self.progressList.removeAll(where: { $0.groupCollegeId == id })
-                    self.votesList.removeAll(where: { $0.groupCollegeId == id })
+                    if !self.groupColleges.contains(where: { $0.id == id }) {
+                        let restoreIndex = min(previousIndex ?? 0, self.groupColleges.count)
+                        self.groupColleges.insert(college, at: restoreIndex)
+                    }
+                    for prog in removedProgress where !self.progressList.contains(where: { $0.groupCollegeId == prog.groupCollegeId && $0.userId == prog.userId }) {
+                        self.progressList.append(prog)
+                    }
+                    for vote in removedVotes where !self.votesList.contains(where: { $0.groupCollegeId == vote.groupCollegeId && $0.userId == vote.userId }) {
+                        self.votesList.append(vote)
+                    }
                 }
-            }
-        } catch {
-            await MainActor.run {
                 self.errorMessage = "Failed to remove college: \(error.localizedDescription)"
             }
         }
@@ -2227,6 +2292,7 @@ struct GroupCollegeCardView: View {
     let myVoteValue: Int?
     var isVoteDisabled: Bool = false
     var isReadOnly: Bool = false
+    var canDelete: Bool = false
     
     var onSelectMyInterest: (GroupCollege, Int) -> Void
     var onEditMyProgress: (GroupCollege) -> Void
@@ -2381,17 +2447,19 @@ struct GroupCollegeCardView: View {
                     .help(myVoteValue == -1 ? "Remove downvote" : "Downvote this college")
                 }
                 
-                // Remove Button
-                Button {
-                    onDelete(college)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.caption)
-                        .foregroundColor(.secondary.opacity(0.6))
+                if canDelete {
+                    // Remove Button
+                    Button {
+                        onDelete(college)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.caption)
+                            .foregroundColor(.secondary.opacity(0.6))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isReadOnly)
+                    .help("Remove from group")
                 }
-                .buttonStyle(.plain)
-                .disabled(isReadOnly)
-                .help("Remove from group")
             }
             
             Divider()
@@ -3205,7 +3273,6 @@ struct SharedCollegesView: View {
     
     @State private var sharedColleges: [SharedCollege] = []
     @State private var progressList: [SharedCollegeProgress] = []
-    @State private var votesList: [Vote] = []
     @State private var friendProfile: PeerProfile?
     @State private var myColleges: [PrivateCollege] = []
     @State private var resolvedUserId: UUID?
@@ -3516,20 +3583,11 @@ struct SharedCollegesView: View {
             
             // 2. Fetch progress entries scoped to this connection's shared colleges
             let fetchedProgress: [SharedCollegeProgress]
-            let fetchedVotes: [Vote]
             if scIds.isEmpty {
                 fetchedProgress = []
-                fetchedVotes = []
             } else {
                 fetchedProgress = try await SupabaseManager.client
                     .from("shared_college_progress")
-                    .select()
-                    .in("shared_college_id", values: scIds)
-                    .execute()
-                    .value
-                
-                fetchedVotes = try await SupabaseManager.client
-                    .from("votes")
                     .select()
                     .in("shared_college_id", values: scIds)
                     .execute()
@@ -3539,7 +3597,6 @@ struct SharedCollegesView: View {
             await MainActor.run {
                 self.sharedColleges = fetchedColleges
                 self.progressList = fetchedProgress
-                self.votesList = fetchedVotes
                 self.isLoading = false
             }
         } catch {
@@ -3776,23 +3833,44 @@ struct SharedCollegesView: View {
             }
             return
         }
+        
+        let previousIndex = sharedColleges.firstIndex(where: { $0.id == cid })
+        let removedProgress = progressList.filter { $0.sharedCollegeId == cid }
+        
+        // Optimistic UI removal for instant feedback
+        await MainActor.run {
+            self.errorMessage = nil
+            withAnimation(.easeInOut(duration: 0.2)) {
+                self.sharedColleges.removeAll(where: { $0.id == cid })
+                self.progressList.removeAll(where: { $0.sharedCollegeId == cid })
+            }
+        }
+        
         do {
-            try await SupabaseManager.client
+            let deletedRows: [SharedCollege] = try await SupabaseManager.client
                 .from("shared_colleges")
                 .delete()
                 .eq("id", value: cid)
+                .select()
                 .execute()
+                .value
             
-            await MainActor.run {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    self.sharedColleges.removeAll(where: { $0.id == cid })
-                    self.progressList.removeAll(where: { $0.sharedCollegeId == cid })
-                    self.votesList.removeAll(where: { $0.sharedCollegeId == cid })
-                }
+            guard !deletedRows.isEmpty else {
+                throw GroupsServiceError.deleteNotAllowed
             }
         } catch {
             print("Error deleting shared college: \(error)")
+            // Rollback local state if the delete was rejected or affected 0 rows
             await MainActor.run {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    if !self.sharedColleges.contains(where: { $0.id == cid }) {
+                        let restoreIndex = min(previousIndex ?? 0, self.sharedColleges.count)
+                        self.sharedColleges.insert(college, at: restoreIndex)
+                    }
+                    for prog in removedProgress where !self.progressList.contains(where: { $0.sharedCollegeId == prog.sharedCollegeId && $0.userId == prog.userId }) {
+                        self.progressList.append(prog)
+                    }
+                }
                 self.errorMessage = "Failed to remove college: \(error.localizedDescription)"
             }
         }
