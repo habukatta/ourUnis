@@ -336,7 +336,7 @@ struct MainNavigationView: View {
                     }
                 }
                 .listStyle(.sidebar)
-                .frame(minWidth: 200, idealWidth: 240, maxWidth: 320)
+                .frame(minWidth: 190, idealWidth: 196, maxWidth: 225)
                 
                 // Stable detail pane keeps HSplitView divider steady while the inner .id(selectedItem) tears down any pushed NavigationStack
                 ZStack {
@@ -372,6 +372,7 @@ struct MainNavigationView: View {
                     .transition(.opacity)
                 }
                 .frame(minWidth: 500, maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
                 .background(Color(NSColor.windowBackgroundColor))
                 .animation(AppMotion.micro, value: selectedItem)
             }
@@ -420,6 +421,8 @@ struct MainNavigationView: View {
                     Text(item.title)
                         .fontWeight(isSelected ? .semibold : .regular)
                         .foregroundColor(isSelected ? themeManager.selectedColor : .primary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 
                 Spacer()
