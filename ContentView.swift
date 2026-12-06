@@ -163,7 +163,7 @@ struct MainNavigationView: View {
             }
             
             NavigationSplitView {
-                List {
+                List(selection: $selectedItem) {
                     Section("Planner") {
                         sidebarRow(.tasks)
                     }
@@ -180,6 +180,7 @@ struct MainNavigationView: View {
                 .listStyle(.sidebar)
                 .navigationTitle("ourUnis")
                 .navigationSplitViewColumnWidth(ideal: 240)
+                .animation(AppMotion.transition, value: selectedItem)
             } detail: {
                 ZStack {
                     switch selectedItem {
@@ -207,11 +208,7 @@ struct MainNavigationView: View {
         let isSelected = (selectedItem == item)
         let isHovered = (hoveredItem == item)
         
-        Button {
-            withAnimation(AppMotion.transition) {
-                selectedItem = item
-            }
-        } label: {
+        NavigationLink(value: item) {
             HStack(spacing: 8) {
                 SwiftUI.Group {
                     if isSelected {
@@ -226,7 +223,6 @@ struct MainNavigationView: View {
                 
                 Label(item.title, systemImage: item.systemImage)
                     .fontWeight(isSelected ? .semibold : .regular)
-                    .foregroundColor(isSelected ? .accentColor : .primary)
                 
                 Spacer()
                 
@@ -241,19 +237,13 @@ struct MainNavigationView: View {
                         .clipShape(Capsule())
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.vertical, 3)
             .background(
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(
-                        isSelected
-                            ? Color.accentColor.opacity(0.14)
-                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
-                    )
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(!isSelected && isHovered ? Color.primary.opacity(0.06) : Color.clear)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .onHover { hovering in
             withAnimation(AppMotion.micro) {
                 hoveredItem = hovering ? item : (hoveredItem == item ? nil : hoveredItem)
