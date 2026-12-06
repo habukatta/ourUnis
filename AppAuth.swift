@@ -458,8 +458,8 @@ struct AuthView: View {
                 authFormView
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: authVM.emailVerificationSucceeded)
-        .animation(.easeInOut(duration: 0.2), value: authVM.pendingVerificationEmail)
+        .animation(AppMotion.quick, value: authVM.emailVerificationSucceeded)
+        .animation(AppMotion.quick, value: authVM.pendingVerificationEmail)
     }
     
     // MARK: - 1. Dedicated "Check Your Inbox" Verification State
@@ -505,6 +505,8 @@ struct AuthView: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, 2)
             }
+            
+            emailDeliveryDisclaimer
             
             if let resendSuccessMessage {
                 HStack(alignment: .top, spacing: 6) {
@@ -576,6 +578,24 @@ struct AuthView: View {
         }
         .padding(24)
         .frame(width: 400)
+    }
+    
+    private var emailDeliveryDisclaimer: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "envelope.badge.shield.half.filled")
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .padding(.top, 1)
+            
+            Text("Confirmation emails are sent from **watanmun.online**. If it doesn't arrive within a minute, please check your **Spam** or **Junk** folder.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.secondary.opacity(0.08))
+        .cornerRadius(8)
     }
     
     // MARK: - 2. Email Verification Succeeded Callback View
@@ -723,6 +743,11 @@ struct AuthView: View {
                             .textFieldStyle(.roundedBorder)
                             .disabled(isLoading)
                     }
+                    
+                    Text("You'll receive a confirmation email from **watanmun.online** — check Spam or Junk if it doesn't arrive within a minute.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 // Sign In Form (Email + Password only)
@@ -800,7 +825,7 @@ struct AuthView: View {
             .disabled(isLoading || isSubmitDisabled)
             
             Button(isSignUp ? "Already have an account? Sign In" : "Need an account? Sign Up") {
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(AppMotion.quick) {
                     isSignUp.toggle()
                     errorMessage = nil
                     unconfirmedEmailForPrompt = nil

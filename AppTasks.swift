@@ -10,6 +10,8 @@ struct AppTasksView: View {
     
     var body: some View {
         List {
+            let todayStart = Calendar.current.startOfDay(for: Date())
+            
             if let errorMessage = errorMessage {
                 Section {
                     HStack(spacing: 8) {
@@ -32,6 +34,7 @@ struct AppTasksView: View {
                     ForEach(schoolworkTasks) { task in
                         TaskRow(
                             task: task,
+                            todayStart: todayStart,
                             onToggle: toggleTask,
                             onEdit: { taskToEdit in editingTask = taskToEdit },
                             onDelete: deleteTask
@@ -50,6 +53,7 @@ struct AppTasksView: View {
                     ForEach(personalTasks) { task in
                         TaskRow(
                             task: task,
+                            todayStart: todayStart,
                             onToggle: toggleTask,
                             onEdit: { taskToEdit in editingTask = taskToEdit },
                             onDelete: deleteTask
@@ -109,8 +113,11 @@ struct AppTasksView: View {
     }
     
     private func resolveUserId() async -> UUID? {
-        if let id = AuthViewModel.shared.currentProfile?.id {
+        if let id = AuthViewModel.shared.currentProfile?.id ?? SupabaseManager.client.auth.currentUser?.id {
             return id
+        }
+        if let session = try? await SupabaseManager.client.auth.session, !session.isExpired {
+            return session.user.id
         }
         if let user = try? await SupabaseManager.client.auth.user() {
             return user.id
@@ -308,7 +315,26 @@ struct AppTasksView: View {
     }
 }
 
+private nonisolated final class CachedTaskISOFormatter: @unchecked Sendable {
+    private let formatter: ISO8601DateFormatter
+    private let lock = NSLock()
+    
+    init() {
+        let df = ISO8601DateFormatter()
+        df.formatOptions = [.withInternetDateTime]
+        self.formatter = df
+    }
+    
+    func string(from date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return formatter.string(from: date)
+    }
+}
+
 private nonisolated struct TaskMutableUpdate: Encodable, Sendable {
+    private static let isoFormatter = CachedTaskISOFormatter()
+    
     let title: String
     let notes: String?
     let dueDate: Date?
@@ -343,9 +369,7 @@ private nonisolated struct TaskMutableUpdate: Encodable, Sendable {
             try container.encodeNil(forKey: .notes)
         }
         if let dueDate {
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime]
-            try container.encode(formatter.string(from: dueDate), forKey: .dueDate)
+            try container.encode(Self.isoFormatter.string(from: dueDate), forKey: .dueDate)
         } else {
             try container.encodeNil(forKey: .dueDate)
         }
@@ -398,6 +422,7 @@ struct PriorityBadge: View {
 
 struct TaskRow: View {
     let task: TaskItem
+    var todayStart: Date = Calendar.current.startOfDay(for: Date())
     let onToggle: (TaskItem) async -> Void
     let onEdit: (TaskItem) -> Void
     let onDelete: (TaskItem) async -> Void
@@ -484,7 +509,7 @@ struct TaskRow: View {
     
     private func isOverdue(_ date: Date, isCompleted: Bool) -> Bool {
         guard !isCompleted else { return false }
-        return Calendar.current.startOfDay(for: date) < Calendar.current.startOfDay(for: Date())
+        return Calendar.current.startOfDay(for: date) < todayStart
     }
 }
 

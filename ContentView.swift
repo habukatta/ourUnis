@@ -30,8 +30,105 @@ struct ContentView: View {
 
 }
 
+enum AppMotion {
+    static let micro = Animation.easeOut(duration: 0.10)
+    static let quick = Animation.easeOut(duration: 0.14)
+    static let transition = Animation.snappy(duration: 0.18, extraBounce: 0)
+}
+
+struct CopyCodeButton: View {
+    let textToCopy: String
+    var idleTitle: String = "Copy Code"
+    var copiedTitle: String = "Copied!"
+    var isProminent: Bool = false
+    var controlSize: ControlSize = .regular
+    var font: Font? = nil
+    
+    @State private var isCopied = false
+    @State private var resetTask: Task<Void, Never>?
+    
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(textToCopy, forType: .string)
+            
+            resetTask?.cancel()
+            withAnimation(AppMotion.quick) {
+                isCopied = true
+            }
+            resetTask = Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    withAnimation(AppMotion.quick) {
+                        isCopied = false
+                    }
+                }
+            }
+        } label: {
+            Label(isCopied ? copiedTitle : idleTitle, systemImage: isCopied ? "checkmark" : "doc.on.doc")
+                .font(font)
+                .contentTransition(.symbolEffect(.replace))
+                .padding(.horizontal, 4)
+        }
+        .modifier(CopyButtonStyleModifier(isProminent: isProminent, isCopied: isCopied))
+        .controlSize(controlSize)
+        .disabled(textToCopy.isEmpty)
+        .onDisappear {
+            resetTask?.cancel()
+        }
+    }
+}
+
+private struct CopyButtonStyleModifier: ViewModifier {
+    let isProminent: Bool
+    let isCopied: Bool
+    
+    func body(content: Content) -> some View {
+        if isProminent {
+            content
+                .buttonStyle(.borderedProminent)
+                .tint(isCopied ? .green : .accentColor)
+                .foregroundColor(.white)
+        } else {
+            content
+                .buttonStyle(.bordered)
+                .tint(isCopied ? .green : nil)
+                .foregroundColor(isCopied ? .green : .primary)
+        }
+    }
+}
+
+private enum SidebarItem: String, Hashable, CaseIterable {
+    case tasks
+    case myColleges
+    case sharedColleges
+    case profile
+    
+    var title: String {
+        switch self {
+        case .tasks: return "Daily Tasks"
+        case .myColleges: return "My Colleges"
+        case .sharedColleges: return "Shared Colleges"
+        case .profile: return "Profile"
+        }
+    }
+    
+    var systemImage: String {
+        switch self {
+        case .tasks: return "checklist"
+        case .myColleges: return "building.columns"
+        case .sharedColleges: return "person.2"
+        case .profile: return "person.crop.circle"
+        }
+    }
+}
+
 struct MainNavigationView: View {
     var authVM = AuthViewModel.shared
+    @State private var selectedItem: SidebarItem? = nil
+    @State private var hoveredItem: SidebarItem? = nil
+    @Namespace private var sidebarIndicatorNS
     
     var body: some View {
         VStack(spacing: 0) {
@@ -68,43 +165,98 @@ struct MainNavigationView: View {
             NavigationSplitView {
                 List {
                     Section("Planner") {
-                        NavigationLink(destination: AppTasksView()) {
-                            Label("Daily Tasks", systemImage: "checklist")
-                        }
+                        sidebarRow(.tasks)
                     }
                     
                     Section("Colleges") {
-                        NavigationLink(destination: MyCollegesView()) {
-                            Label("My Colleges", systemImage: "building.columns")
-                        }
-                        NavigationLink(destination: ConnectionsView()) {
-                            Label("Shared Colleges", systemImage: "person.2")
-                        }
+                        sidebarRow(.myColleges)
+                        sidebarRow(.sharedColleges)
                     }
                     
                     Section("Settings") {
-                        NavigationLink(destination: ProfileView()) {
-                            HStack {
-                                Label("Profile", systemImage: "person.crop.circle")
-                                if authVM.needsUsernameSetup {
-                                    Spacer()
-                                    Text("Setup")
-                                        .font(.caption2)
-                                        .fontWeight(.bold)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.orange.opacity(0.2))
-                                        .foregroundColor(.orange)
-                                        .clipShape(Capsule())
-                                }
-                            }
-                        }
+                        sidebarRow(.profile, showsSetupBadge: authVM.needsUsernameSetup)
                     }
                 }
+                .listStyle(.sidebar)
                 .navigationTitle("ourUnis")
                 .navigationSplitViewColumnWidth(ideal: 240)
             } detail: {
-                HomeWelcomeView()
+                ZStack {
+                    switch selectedItem {
+                    case .tasks:
+                        AppTasksView()
+                    case .myColleges:
+                        MyCollegesView()
+                    case .sharedColleges:
+                        ConnectionsView()
+                    case .profile:
+                        ProfileView()
+                    case nil:
+                        HomeWelcomeView()
+                    }
+                }
+                .id(selectedItem)
+                .transition(.opacity.combined(with: .offset(y: 4)))
+                .animation(AppMotion.transition, value: selectedItem)
+            }
+        }
+    }
+    
+    @ViewBuilder
+    private func sidebarRow(_ item: SidebarItem, showsSetupBadge: Bool = false) -> some View {
+        let isSelected = (selectedItem == item)
+        let isHovered = (hoveredItem == item)
+        
+        Button {
+            withAnimation(AppMotion.transition) {
+                selectedItem = item
+            }
+        } label: {
+            HStack(spacing: 8) {
+                SwiftUI.Group {
+                    if isSelected {
+                        Capsule()
+                            .fill(Color.accentColor)
+                            .matchedGeometryEffect(id: "sidebarActivePill", in: sidebarIndicatorNS)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(width: 3, height: 16)
+                
+                Label(item.title, systemImage: item.systemImage)
+                    .fontWeight(isSelected ? .semibold : .regular)
+                    .foregroundColor(isSelected ? .accentColor : .primary)
+                
+                Spacer()
+                
+                if showsSetupBadge {
+                    Text("Setup")
+                        .font(.caption2)
+                        .fontWeight(.bold)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.2))
+                        .foregroundColor(.orange)
+                        .clipShape(Capsule())
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(
+                        isSelected
+                            ? Color.accentColor.opacity(0.14)
+                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(AppMotion.micro) {
+                hoveredItem = hovering ? item : (hoveredItem == item ? nil : hoveredItem)
             }
         }
     }
@@ -247,8 +399,6 @@ struct ProfileView: View {
     
     @State private var showingEditUsername = false
     @State private var showingSignOutConfirm = false
-    @State private var copiedUsername = false
-    @State private var copiedFriendCode = false
     @State private var isUpdatingShareToggle = false
     @State private var shareCollegesToggleValue = false
     @State private var shareToggleErrorMessage: String? = nil
@@ -391,16 +541,7 @@ struct ProfileView: View {
                         
                         HStack(spacing: 10) {
                             if let uname = currentUsername {
-                                Button {
-                                    copyText(uname, isFriendCode: false)
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: copiedUsername ? "checkmark" : "doc.on.doc")
-                                        Text(copiedUsername ? "Copied!" : "Copy")
-                                    }
-                                }
-                                .buttonStyle(.bordered)
-                                .foregroundColor(copiedUsername ? .green : .primary)
+                                CopyCodeButton(textToCopy: uname, idleTitle: "Copy")
                             }
                             
                             Button(currentUsername == nil ? "Set Username" : "Edit Username") {
@@ -494,19 +635,11 @@ struct ProfileView: View {
                         Spacer()
                         
                         if let code = profile?.friendCode, !code.isEmpty {
-                            Button {
-                                copyText(code, isFriendCode: true)
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: copiedFriendCode ? "checkmark" : "doc.on.doc")
-                                    Text(copiedFriendCode ? "Copied!" : "Copy Friend Code")
-                                }
-                                .padding(.horizontal, 4)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.regular)
-                            .foregroundColor(copiedFriendCode ? .white : .white)
-                            .tint(copiedFriendCode ? .green : .accentColor)
+                            CopyCodeButton(
+                                textToCopy: code,
+                                idleTitle: "Copy Friend Code",
+                                isProminent: true
+                            )
                         }
                     }
                 }
@@ -634,25 +767,6 @@ struct ProfileView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Are you sure you want to sign out? You will need to enter your email and password to sign back in.")
-        }
-    }
-    
-    private func copyText(_ text: String, isFriendCode: Bool) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        
-        if isFriendCode {
-            copiedFriendCode = true
-            Task {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                copiedFriendCode = false
-            }
-        } else {
-            copiedUsername = true
-            Task {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                copiedUsername = false
-            }
         }
     }
     

@@ -3,21 +3,40 @@ import Supabase
 
 // MARK: - Date Formatting Helpers for Shared Colleges
 
-nonisolated enum SharedCollegeDateHelper {
-    private static func makeFormatter() -> DateFormatter {
+private nonisolated final class CachedSharedDateFormatter: @unchecked Sendable {
+    private let formatter: DateFormatter
+    private let lock = NSLock()
+    
+    init() {
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd"
         df.locale = Locale(identifier: "en_US_POSIX")
         df.timeZone = TimeZone(secondsFromGMT: 0)
-        return df
+        self.formatter = df
     }
     
+    func string(from date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return formatter.string(from: date)
+    }
+    
+    func date(from str: String) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return formatter.date(from: str)
+    }
+}
+
+nonisolated enum SharedCollegeDateHelper {
+    private static let sharedFormatter = CachedSharedDateFormatter()
+    
     static func format(_ date: Date) -> String {
-        makeFormatter().string(from: date)
+        sharedFormatter.string(from: date)
     }
     
     static func parse(_ str: String) -> Date? {
-        makeFormatter().date(from: str)
+        sharedFormatter.date(from: str)
     }
 }
 
@@ -225,9 +244,13 @@ enum GroupsService {
     
     // MARK: 3. Fetch Groups Current User Belongs To
     static func fetchMyGroups() async throws -> [Group] {
+        try await fetchMyGroupsWithMemberships().groups
+    }
+    
+    static func fetchMyGroupsWithMemberships() async throws -> (groups: [Group], memberships: [UUID: GroupMember]) {
         let userId = try await currentUserId()
         
-        // 1. Fetch group IDs where user is a member
+        // 1. Fetch group memberships for the current user in one query
         let memberships: [GroupMember] = try await SupabaseManager.client
             .from("group_members")
             .select()
@@ -236,10 +259,15 @@ enum GroupsService {
             .value
         
         guard !memberships.isEmpty else {
-            return []
+            return ([], [:])
         }
         
-        let groupIds = memberships.map(\.groupId)
+        var membershipMap: [UUID: GroupMember] = [:]
+        membershipMap.reserveCapacity(memberships.count)
+        for membership in memberships {
+            membershipMap[membership.groupId] = membership
+        }
+        let groupIds = Array(membershipMap.keys)
         
         // 2. Fetch the corresponding groups
         let groups: [Group] = try await SupabaseManager.client
@@ -250,7 +278,7 @@ enum GroupsService {
             .execute()
             .value
         
-        return groups
+        return (groups, membershipMap)
     }
     
     /// Fetches a single group row so mutable fields like `join_code` and `name` stay current.
@@ -277,9 +305,8 @@ enum GroupsService {
         return members
     }
     
-    /// Fetches scoped peer profiles for members of a group via `get_peer_profiles` RPC.
-    static func fetchGroupMemberProfiles(groupId: UUID) async throws -> [PeerProfile] {
-        let members = try await fetchGroupMembers(groupId: groupId)
+    /// Fetches scoped peer profiles for already-fetched group members via `get_peer_profiles` RPC.
+    static func fetchGroupMemberProfiles(for members: [GroupMember]) async throws -> [PeerProfile] {
         let userIds = Array(Set(members.map(\.userId)))
         guard !userIds.isEmpty else { return [] }
         
@@ -288,6 +315,12 @@ enum GroupsService {
             .execute()
             .value
         return profiles
+    }
+    
+    /// Fetches scoped peer profiles for members of a group via `get_peer_profiles` RPC.
+    static func fetchGroupMemberProfiles(groupId: UUID) async throws -> [PeerProfile] {
+        let members = try await fetchGroupMembers(groupId: groupId)
+        return try await fetchGroupMemberProfiles(for: members)
     }
     
     // MARK: 5. Fetch Group Colleges
@@ -762,88 +795,11 @@ struct ConnectionsView: View {
         return connections.filter { $0.isPending && $0.requestedBy == uid }
     }
     
-    var myFriendCode: String {
-        AuthViewModel.shared.currentProfile?.friendCode ?? ""
-    }
-    
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                // Section 1: Your Friend Code
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "person.2.circle")
-                            .font(.title3)
-                            .foregroundColor(.accentColor)
-                        Text("Connect with Friends")
-                            .font(.title3)
-                            .fontWeight(.semibold)
-                    }
-                    
-                    HStack(alignment: .center) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Your Friend Code")
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-                            if !myFriendCode.isEmpty {
-                                Text(myFriendCode)
-                                    .font(.system(.title2, design: .monospaced))
-                                    .fontWeight(.bold)
-                                    .foregroundColor(.primary)
-                                    .textSelection(.enabled)
-                            } else if AuthViewModel.shared.isFetchingProfile {
-                                HStack(spacing: 8) {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                    Text("Loading...")
-                                        .font(.body)
-                                        .foregroundColor(.secondary)
-                                }
-                            } else if let profileError = AuthViewModel.shared.profileErrorMessage {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(profileError)
-                                        .font(.caption)
-                                        .foregroundColor(.red)
-                                    Button("Retry") {
-                                        Task { await AuthViewModel.shared.fetchProfile() }
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                }
-                            } else {
-                                Text("Unavailable")
-                                    .font(.body)
-                                    .foregroundColor(.secondary)
-                            }
-                            Text("Share this code with your college buddy so they can connect with you.")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                        
-                        Spacer()
-                        
-                        Button {
-                            if !myFriendCode.isEmpty {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(myFriendCode, forType: .string)
-                            }
-                        } label: {
-                            Label("Copy Code", systemImage: "doc.on.doc")
-                                .padding(.horizontal, 4)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
-                        .disabled(myFriendCode.isEmpty)
-                    }
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(12)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
-                )
+                // Section 1: Your Friend Code (isolated observer so profile fetch updates don't re-render the full list)
+                ConnectionsFriendCodeSection()
                 
                 // Section 2: Connections
                 VStack(alignment: .leading, spacing: 14) {
@@ -1159,8 +1115,9 @@ struct ConnectionsView: View {
         }
         .navigationTitle("Shared Colleges")
         .task {
-            await fetchConnections()
-            await fetchGroups()
+            async let connectionsTask: Void = fetchConnections()
+            async let groupsTask: Void = fetchGroups()
+            _ = await (connectionsTask, groupsTask)
         }
         .sheet(isPresented: $showingAddFriendSheet) {
             AddFriendSheet {
@@ -1209,24 +1166,11 @@ struct ConnectionsView: View {
         isLoadingGroups = true
         groupsErrorMessage = nil
         do {
-            let fetched = try await GroupsService.fetchMyGroups()
-            let uid = await resolveCurrentUserId()
-            
-            var membershipMap: [UUID: GroupMember] = [:]
-            if let uid {
-                for g in fetched {
-                    if let gid = g.id {
-                        let members = try await GroupsService.fetchGroupMembers(groupId: gid)
-                        if let myMember = members.first(where: { $0.userId == uid }) {
-                            membershipMap[gid] = myMember
-                        }
-                    }
-                }
-            }
+            let result = try await GroupsService.fetchMyGroupsWithMemberships()
             
             await MainActor.run {
-                self.groups = fetched
-                self.groupMemberships = membershipMap
+                self.groups = result.groups
+                self.groupMemberships = result.memberships
                 self.isLoadingGroups = false
             }
         } catch {
@@ -1361,6 +1305,92 @@ struct ConnectionsView: View {
     }
 }
 
+private struct ConnectionsFriendCodeSection: View {
+    var authVM = AuthViewModel.shared
+    
+    var body: some View {
+        FriendCodeCardView(
+            friendCode: authVM.currentProfile?.friendCode ?? "",
+            isFetchingProfile: authVM.isFetchingProfile,
+            profileErrorMessage: authVM.profileErrorMessage,
+            onRetry: {
+                Task { await authVM.fetchProfile() }
+            }
+        )
+    }
+}
+
+private struct FriendCodeCardView: View {
+    let friendCode: String
+    let isFetchingProfile: Bool
+    let profileErrorMessage: String?
+    let onRetry: () -> Void
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "person.2.circle")
+                    .font(.title3)
+                    .foregroundColor(.accentColor)
+                Text("Connect with Friends")
+                    .font(.title3)
+                    .fontWeight(.semibold)
+            }
+            
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Your Friend Code")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                    if !friendCode.isEmpty {
+                        Text(friendCode)
+                            .font(.system(.title2, design: .monospaced))
+                            .fontWeight(.bold)
+                            .foregroundColor(.primary)
+                            .textSelection(.enabled)
+                    } else if isFetchingProfile {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Loading...")
+                                .font(.body)
+                                .foregroundColor(.secondary)
+                        }
+                    } else if let profileErrorMessage {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(profileErrorMessage)
+                                .font(.caption)
+                                .foregroundColor(.red)
+                            Button("Retry", action: onRetry)
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
+                    } else {
+                        Text("Unavailable")
+                            .font(.body)
+                            .foregroundColor(.secondary)
+                    }
+                    Text("Share this code with your college buddy so they can connect with you.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                
+                Spacer()
+                
+                CopyCodeButton(textToCopy: friendCode, idleTitle: "Copy Code")
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(NSColor.controlBackgroundColor))
+        .cornerRadius(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+        )
+    }
+}
+
 // MARK: - Add Friend Sheet
 
 struct AddFriendSheet: View {
@@ -1487,7 +1517,6 @@ struct CreateGroupSheet: View {
     @State private var isSubmitting = false
     @State private var errorMessage: String?
     @State private var createdGroup: Group?
-    @State private var copiedCode = false
     
     var body: some View {
         VStack(spacing: 20) {
@@ -1529,15 +1558,11 @@ struct CreateGroupSheet: View {
                             
                             Spacer()
                             
-                            Button {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(group.joinCode, forType: .string)
-                                copiedCode = true
-                            } label: {
-                                Label(copiedCode ? "Copied" : "Copy Code", systemImage: copiedCode ? "checkmark" : "doc.on.doc")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            CopyCodeButton(
+                                textToCopy: group.joinCode,
+                                idleTitle: "Copy Code",
+                                controlSize: .small
+                            )
                         }
                         .padding(10)
                         .background(Color(NSColor.textBackgroundColor))
@@ -1737,7 +1762,8 @@ struct GroupDetailView: View {
     @State private var isLoading = false
     @State private var isRemovedFromGroup = false
     @State private var errorMessage: String?
-    @State private var copiedCode = false
+    @State private var progressByCollegeId: [UUID: [GroupCollegeProgress]] = [:]
+    @State private var votesByCollegeId: [UUID: [GroupCollegeVote]] = [:]
     
     // Concurrency / optimistic version tracking
     @State private var interestVersions: [UUID: Int] = [:]
@@ -1792,20 +1818,12 @@ struct GroupDetailView: View {
                             .foregroundColor(.primary)
                             .textSelection(.enabled)
                         
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(group.joinCode, forType: .string)
-                            copiedCode = true
-                            Task {
-                                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                                copiedCode = false
-                            }
-                        } label: {
-                            Label(copiedCode ? "Copied" : "Copy", systemImage: copiedCode ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 10))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
+                        CopyCodeButton(
+                            textToCopy: group.joinCode,
+                            idleTitle: "Copy",
+                            controlSize: .mini,
+                            font: .system(size: 10)
+                        )
                     }
                 }
                 
@@ -1877,6 +1895,7 @@ struct GroupDetailView: View {
                 .padding()
             } else {
                 List {
+                    let todayStart = Calendar.current.startOfDay(for: Date())
                     ForEach(groupColleges) { college in
                         GroupCollegeCardView(
                             college: college,
@@ -1884,6 +1903,7 @@ struct GroupDetailView: View {
                             allProgressForCollege: getAllProgress(for: college),
                             votesForCollege: getVotes(for: college),
                             myVoteValue: getMyVoteValue(for: college),
+                            todayStart: todayStart,
                             isVoteDisabled: isRemovedFromGroup || isVoteInFlight[college.id ?? UUID()] == true,
                             isReadOnly: isRemovedFromGroup,
                             canDelete: canDeleteGroupCollege(college),
@@ -1931,8 +1951,9 @@ struct GroupDetailView: View {
             }
         }
         .task {
-            await fetchAllGroupData()
-            await fetchMyPrivateColleges()
+            async let groupDataTask: Void = fetchAllGroupData()
+            async let privateCollegesTask: Void = fetchMyPrivateColleges()
+            _ = await (groupDataTask, privateCollegesTask)
         }
         .sheet(isPresented: $showingAddCollegeSheet) {
             AddGroupCollegeSheet(
@@ -2009,26 +2030,26 @@ struct GroupDetailView: View {
         do {
             let currentUid = try? await resolveCurrentUserId()
             
-            // 0. Refresh group row so rotated join codes and updated metadata stay current
-            let fetchedGroup = try await GroupsService.fetchGroup(groupId: gid)
+            // Phase 1: Fetch group metadata, colleges, and members concurrently
+            async let groupTask = GroupsService.fetchGroup(groupId: gid)
+            async let collegesTask = GroupsService.fetchGroupColleges(groupId: gid)
+            async let membersTask = GroupsService.fetchGroupMembers(groupId: gid)
             
-            // 1. Colleges
-            let fetchedColleges = try await GroupsService.fetchGroupColleges(groupId: gid)
+            let (fetchedGroup, fetchedColleges, fetchedMembers) = try await (groupTask, collegesTask, membersTask)
             let collegeIds = fetchedColleges.compactMap(\.id)
             
-            // 2. Members & Scoped Profiles
-            let fetchedMembers = try await GroupsService.fetchGroupMembers(groupId: gid)
-            let fetchedProfiles = try await GroupsService.fetchGroupMemberProfiles(groupId: gid)
+            // Phase 2: Fetch member profiles (reusing fetchedMembers), progress, and votes concurrently
+            async let profilesTask = GroupsService.fetchGroupMemberProfiles(for: fetchedMembers)
+            async let progressTask = GroupsService.fetchProgressForColleges(collegeIds: collegeIds)
+            async let votesTask = GroupsService.fetchVotesForColleges(collegeIds: collegeIds)
             
-            // 3. Progress for all group colleges
-            let fetchedProgress = try await GroupsService.fetchProgressForColleges(collegeIds: collegeIds)
-            
-            // 4. Votes for all group colleges
-            let fetchedVotes = try await GroupsService.fetchVotesForColleges(collegeIds: collegeIds)
+            let (fetchedProfiles, fetchedProgress, fetchedVotes) = try await (profilesTask, progressTask, votesTask)
             
             let removed = currentUid.map { uid in
                 !fetchedMembers.contains(where: { $0.userId == uid })
             } ?? false
+            let indexedProgress = Dictionary(grouping: fetchedProgress, by: \.groupCollegeId)
+            let indexedVotes = Dictionary(grouping: fetchedVotes, by: \.groupCollegeId)
             
             await MainActor.run {
                 if let fetchedGroup {
@@ -2039,6 +2060,8 @@ struct GroupDetailView: View {
                 self.memberProfiles = fetchedProfiles
                 self.progressList = fetchedProgress
                 self.votesList = fetchedVotes
+                self.progressByCollegeId = indexedProgress
+                self.votesByCollegeId = indexedVotes
                 self.isRemovedFromGroup = removed
                 if removed {
                     self.errorMessage = "You are no longer a member of this group."
@@ -2082,7 +2105,7 @@ struct GroupDetailView: View {
             appDeadline: deadline
         )
         await MainActor.run {
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(AppMotion.quick) {
                 self.groupColleges.insert(inserted, at: 0)
             }
         }
@@ -2108,16 +2131,18 @@ struct GroupDetailView: View {
         }
         
         let previousIndex = groupColleges.firstIndex(where: { $0.id == id })
-        let removedProgress = progressList.filter { $0.groupCollegeId == id }
-        let removedVotes = votesList.filter { $0.groupCollegeId == id }
+        let removedProgress = progressByCollegeId[id] ?? []
+        let removedVotes = votesByCollegeId[id] ?? []
         
         // Optimistic UI removal for instant feedback
         await MainActor.run {
             self.errorMessage = nil
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(AppMotion.quick) {
                 self.groupColleges.removeAll(where: { $0.id == id })
                 self.progressList.removeAll(where: { $0.groupCollegeId == id })
                 self.votesList.removeAll(where: { $0.groupCollegeId == id })
+                self.rebuildProgressIndex()
+                self.rebuildVotesIndex()
             }
         }
         
@@ -2126,7 +2151,7 @@ struct GroupDetailView: View {
         } catch {
             // Rollback local state if the DB rejected the delete or affected 0 rows
             await MainActor.run {
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(AppMotion.quick) {
                     if !self.groupColleges.contains(where: { $0.id == id }) {
                         let restoreIndex = min(previousIndex ?? 0, self.groupColleges.count)
                         self.groupColleges.insert(college, at: restoreIndex)
@@ -2137,30 +2162,40 @@ struct GroupDetailView: View {
                     for vote in removedVotes where !self.votesList.contains(where: { $0.groupCollegeId == vote.groupCollegeId && $0.userId == vote.userId }) {
                         self.votesList.append(vote)
                     }
+                    self.rebuildProgressIndex()
+                    self.rebuildVotesIndex()
                 }
                 self.errorMessage = "Failed to remove college: \(error.localizedDescription)"
             }
         }
     }
     
+    private func rebuildProgressIndex() {
+        progressByCollegeId = Dictionary(grouping: progressList, by: \.groupCollegeId)
+    }
+    
+    private func rebuildVotesIndex() {
+        votesByCollegeId = Dictionary(grouping: votesList, by: \.groupCollegeId)
+    }
+    
     private func getMyProgress(for college: GroupCollege) -> GroupCollegeProgress? {
         guard let cid = college.id, let uid = myId else { return nil }
-        return progressList.first(where: { $0.groupCollegeId == cid && $0.userId == uid })
+        return progressByCollegeId[cid]?.first(where: { $0.userId == uid })
     }
     
     private func getAllProgress(for college: GroupCollege) -> [GroupCollegeProgress] {
         guard let cid = college.id else { return [] }
-        return progressList.filter { $0.groupCollegeId == cid }
+        return progressByCollegeId[cid] ?? []
     }
     
     private func getVotes(for college: GroupCollege) -> [GroupCollegeVote] {
         guard let cid = college.id else { return [] }
-        return votesList.filter { $0.groupCollegeId == cid }
+        return votesByCollegeId[cid] ?? []
     }
     
     private func getMyVoteValue(for college: GroupCollege) -> Int? {
         guard let cid = college.id, let uid = myId else { return nil }
-        return votesList.first(where: { $0.groupCollegeId == cid && $0.userId == uid })?.voteValue
+        return votesByCollegeId[cid]?.first(where: { $0.userId == uid })?.voteValue
     }
     
     private func setMyInterestOptimistic(for college: GroupCollege, interestLevel: Int) {
@@ -2199,6 +2234,7 @@ struct GroupDetailView: View {
             )
             self.progressList.append(optimisticProg)
         }
+        self.rebuildProgressIndex()
         
         // 2. Perform Supabase request updating ONLY interest_level
         Task {
@@ -2215,6 +2251,7 @@ struct GroupDetailView: View {
                         } else {
                             self.progressList.append(updated)
                         }
+                        self.rebuildProgressIndex()
                     }
                 }
             } catch {
@@ -2234,6 +2271,7 @@ struct GroupDetailView: View {
                                 self.progressList[idx].updatedAt = previousUpdatedAt
                             }
                         }
+                        self.rebuildProgressIndex()
                         self.errorMessage = "Couldn't update your interest: \(error.localizedDescription)"
                     }
                 }
@@ -2262,6 +2300,7 @@ struct GroupDetailView: View {
             } else {
                 self.progressList.append(updated)
             }
+            self.rebuildProgressIndex()
         }
     }
     
@@ -2282,7 +2321,7 @@ struct GroupDetailView: View {
         let nextVersion = (voteVersions[cid] ?? 0) + 1
         voteVersions[cid] = nextVersion
         
-        let previousVoteForCollege = self.votesList.first(where: { $0.groupCollegeId == cid && $0.userId == uid })
+        let previousVoteForCollege = votesByCollegeId[cid]?.first(where: { $0.userId == uid })
         let currentVote = previousVoteForCollege?.voteValue
         
         // 1. Optimistically update local votesList for this college & user only
@@ -2301,6 +2340,7 @@ struct GroupDetailView: View {
                 self.votesList.append(optimisticVote)
             }
         }
+        self.rebuildVotesIndex()
         
         // 2. Perform Supabase request asynchronously
         Task {
@@ -2311,6 +2351,7 @@ struct GroupDetailView: View {
                         self.isVoteInFlight[cid] = false
                         if self.voteVersions[cid] == nextVersion {
                             self.votesList.removeAll(where: { $0.groupCollegeId == cid && $0.userId == uid })
+                            self.rebuildVotesIndex()
                         }
                     }
                 } else {
@@ -2323,6 +2364,7 @@ struct GroupDetailView: View {
                             } else {
                                 self.votesList.append(upserted)
                             }
+                            self.rebuildVotesIndex()
                         }
                     }
                 }
@@ -2342,6 +2384,7 @@ struct GroupDetailView: View {
                         if let previousVoteForCollege {
                             self.votesList.append(previousVoteForCollege)
                         }
+                        self.rebuildVotesIndex()
                         self.errorMessage = "Couldn't update your vote: \(error.localizedDescription)"
                     }
                 }
@@ -2361,6 +2404,7 @@ struct GroupCollegeCardView: View {
     let allProgressForCollege: [GroupCollegeProgress]
     let votesForCollege: [GroupCollegeVote]
     let myVoteValue: Int?
+    var todayStart: Date = Calendar.current.startOfDay(for: Date())
     var isVoteDisabled: Bool = false
     var isReadOnly: Bool = false
     var canDelete: Bool = false
@@ -2703,14 +2747,13 @@ struct GroupCollegeCardView: View {
     
     // Helpers for dates
     private func isOverdue(_ date: Date) -> Bool {
-        Calendar.current.startOfDay(for: date) < Calendar.current.startOfDay(for: Date())
+        Calendar.current.startOfDay(for: date) < todayStart
     }
     
     private func deadlineSupplementary(_ deadline: Date) -> String {
         let calendar = Calendar.current
-        let startOfToday = calendar.startOfDay(for: Date())
         let startOfDeadline = calendar.startOfDay(for: deadline)
-        let components = calendar.dateComponents([.day], from: startOfToday, to: startOfDeadline)
+        let components = calendar.dateComponents([.day], from: todayStart, to: startOfDeadline)
         guard let days = components.day else { return "" }
         if days < 0 {
             return "Overdue by \(abs(days)) day\(abs(days) == 1 ? "" : "s")"
@@ -2725,9 +2768,8 @@ struct GroupCollegeCardView: View {
     
     private func deadlineColor(_ deadline: Date) -> Color {
         let calendar = Calendar.current
-        let startOfToday = calendar.startOfDay(for: Date())
         let startOfDeadline = calendar.startOfDay(for: deadline)
-        let days = calendar.dateComponents([.day], from: startOfToday, to: startOfDeadline).day ?? 0
+        let days = calendar.dateComponents([.day], from: todayStart, to: startOfDeadline).day ?? 0
         if days < 0 {
             return .red
         } else if days <= 3 {
@@ -2739,9 +2781,8 @@ struct GroupCollegeCardView: View {
     
     private func openDateSupplementary(_ openDate: Date) -> String {
         let calendar = Calendar.current
-        let startOfToday = calendar.startOfDay(for: Date())
         let startOfOpen = calendar.startOfDay(for: openDate)
-        let components = calendar.dateComponents([.day], from: startOfToday, to: startOfOpen)
+        let components = calendar.dateComponents([.day], from: todayStart, to: startOfOpen)
         guard let days = components.day else { return "" }
         if days < 0 {
             return "Opened \(abs(days)) day\(abs(days) == 1 ? "" : "s") ago"
@@ -2756,9 +2797,8 @@ struct GroupCollegeCardView: View {
     
     private func openDateColor(_ openDate: Date) -> Color {
         let calendar = Calendar.current
-        let startOfToday = calendar.startOfDay(for: Date())
         let startOfOpen = calendar.startOfDay(for: openDate)
-        let days = calendar.dateComponents([.day], from: startOfToday, to: startOfOpen).day ?? 0
+        let days = calendar.dateComponents([.day], from: todayStart, to: startOfOpen).day ?? 0
         if days <= 0 {
             return .green
         } else {
@@ -3362,6 +3402,7 @@ struct SharedCollegesView: View {
     
     @State private var sharedColleges: [SharedCollege] = []
     @State private var progressList: [SharedCollegeProgress] = []
+    @State private var progressByCollegeAndUser: [UUID: [UUID: SharedCollegeProgress]] = [:]
     @State private var friendProfile: PeerProfile?
     @State private var myColleges: [PrivateCollege] = []
     @State private var resolvedUserId: UUID?
@@ -3497,12 +3538,14 @@ struct SharedCollegesView: View {
                 .padding()
             } else {
                 List {
+                    let todayStart = Calendar.current.startOfDay(for: Date())
                     ForEach(sharedColleges) { college in
                         SharedCollegeCardView(
                             college: college,
                             friendDisplayName: friendDisplayName,
                             myProgress: getProgress(for: college, userId: myId),
                             friendProgress: getProgress(for: college, userId: friendId),
+                            todayStart: todayStart,
                             onSelectMyInterest: { col, level in
                                 setMyInterestOptimistic(for: col, interestLevel: level)
                             },
@@ -3541,9 +3584,10 @@ struct SharedCollegesView: View {
         }
         .task {
             _ = try? await resolveCurrentUserId()
-            await fetchSharedCollegesData()
-            await fetchFriendProfile()
-            await fetchMyPrivateColleges()
+            async let sharedDataTask: Void = fetchSharedCollegesData()
+            async let friendProfileTask: Void = fetchFriendProfile()
+            async let privateCollegesTask: Void = fetchMyPrivateColleges()
+            _ = await (sharedDataTask, friendProfileTask, privateCollegesTask)
         }
         .sheet(isPresented: $showingAddCollegeSheet) {
             AddSharedCollegeSheet(
@@ -3589,11 +3633,21 @@ struct SharedCollegesView: View {
     
     // MARK: - Data Helpers
     
+    private func rebuildProgressIndex() {
+        var map: [UUID: [UUID: SharedCollegeProgress]] = [:]
+        for entry in progressList {
+            var userMap = map[entry.sharedCollegeId] ?? [:]
+            userMap[entry.userId] = entry
+            map[entry.sharedCollegeId] = userMap
+        }
+        progressByCollegeAndUser = map
+    }
+    
     private func getProgress(for college: SharedCollege, userId: UUID?) -> SharedCollegeProgress {
         guard let cid = college.id, let uid = userId else {
             return SharedCollegeProgress(sharedCollegeId: college.id ?? UUID(), userId: userId ?? UUID(), appStatus: "Not Started", interestLevel: nil)
         }
-        return progressList.first(where: { $0.sharedCollegeId == cid && $0.userId == uid }) ?? SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: "Not Started", interestLevel: nil)
+        return progressByCollegeAndUser[cid]?[uid] ?? SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: "Not Started", interestLevel: nil)
     }
     
     // MARK: - API Calls
@@ -3683,9 +3737,17 @@ struct SharedCollegesView: View {
                     .value
             }
             
+            var indexedProgress: [UUID: [UUID: SharedCollegeProgress]] = [:]
+            for entry in fetchedProgress {
+                var userMap = indexedProgress[entry.sharedCollegeId] ?? [:]
+                userMap[entry.userId] = entry
+                indexedProgress[entry.sharedCollegeId] = userMap
+            }
+            
             await MainActor.run {
                 self.sharedColleges = fetchedColleges
                 self.progressList = fetchedProgress
+                self.progressByCollegeAndUser = indexedProgress
                 self.isLoading = false
             }
         } catch {
@@ -3728,6 +3790,7 @@ struct SharedCollegesView: View {
                 await MainActor.run {
                     self.progressList.removeAll(where: { $0.sharedCollegeId == scId && $0.userId == uid })
                     self.progressList.append(initialProg)
+                    self.rebuildProgressIndex()
                 }
             } catch let progressError {
                 // Attempt compensating delete of the newly created shared_colleges row
@@ -3741,7 +3804,7 @@ struct SharedCollegesView: View {
                     // Compensating delete failed: keep the created college visible so user does not hit duplicates
                     await MainActor.run {
                         if !self.sharedColleges.contains(where: { $0.id == scId }) {
-                            withAnimation(.easeInOut(duration: 0.2)) {
+                            withAnimation(AppMotion.quick) {
                                 self.sharedColleges.insert(inserted, at: 0)
                             }
                         }
@@ -3758,7 +3821,7 @@ struct SharedCollegesView: View {
         }
         
         await MainActor.run {
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(AppMotion.quick) {
                 self.sharedColleges.insert(inserted, at: 0)
             }
         }
@@ -3786,7 +3849,7 @@ struct SharedCollegesView: View {
         if let updated = updatedRows.first {
             saved = updated
         } else {
-            let existingInterest = progressList.first(where: { $0.sharedCollegeId == cid && $0.userId == uid })?.interestLevel
+            let existingInterest = progressByCollegeAndUser[cid]?[uid]?.interestLevel
             let newRow = SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: payload, interestLevel: existingInterest)
             do {
                 saved = try await SupabaseManager.client
@@ -3819,6 +3882,7 @@ struct SharedCollegesView: View {
             } else {
                 self.progressList.append(saved)
             }
+            self.rebuildProgressIndex()
         }
     }
     
@@ -3831,7 +3895,7 @@ struct SharedCollegesView: View {
         let nextVersion = (interestVersions[cid] ?? 0) + 1
         interestVersions[cid] = nextVersion
         
-        let previousProg = progressList.first(where: { $0.sharedCollegeId == cid && $0.userId == uid })
+        let previousProg = progressByCollegeAndUser[cid]?[uid]
         let previousInterestLevel = previousProg?.interestLevel
         let hadRow = (previousProg != nil)
         
@@ -3844,6 +3908,7 @@ struct SharedCollegesView: View {
         } else {
             self.progressList.append(SharedCollegeProgress(sharedCollegeId: cid, userId: uid, appStatus: nil, interestLevel: newInterestLevel))
         }
+        self.rebuildProgressIndex()
         
         // 2. Asynchronous background sync updating ONLY interest_level
         Task {
@@ -3895,6 +3960,7 @@ struct SharedCollegesView: View {
                         } else {
                             self.progressList.append(saved)
                         }
+                        self.rebuildProgressIndex()
                     }
                 }
             } catch {
@@ -3908,6 +3974,7 @@ struct SharedCollegesView: View {
                                 self.progressList[idx].interestLevel = previousInterestLevel
                             }
                         }
+                        self.rebuildProgressIndex()
                         self.errorMessage = "Couldn't update your interest: \(error.localizedDescription)"
                     }
                 }
@@ -3924,14 +3991,15 @@ struct SharedCollegesView: View {
         }
         
         let previousIndex = sharedColleges.firstIndex(where: { $0.id == cid })
-        let removedProgress = progressList.filter { $0.sharedCollegeId == cid }
+        let removedProgress = Array((progressByCollegeAndUser[cid] ?? [:]).values)
         
         // Optimistic UI removal for instant feedback
         await MainActor.run {
             self.errorMessage = nil
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(AppMotion.quick) {
                 self.sharedColleges.removeAll(where: { $0.id == cid })
                 self.progressList.removeAll(where: { $0.sharedCollegeId == cid })
+                self.rebuildProgressIndex()
             }
         }
         
@@ -3951,7 +4019,7 @@ struct SharedCollegesView: View {
             print("Error deleting shared college: \(error)")
             // Rollback local state if the delete was rejected or affected 0 rows
             await MainActor.run {
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(AppMotion.quick) {
                     if !self.sharedColleges.contains(where: { $0.id == cid }) {
                         let restoreIndex = min(previousIndex ?? 0, self.sharedColleges.count)
                         self.sharedColleges.insert(college, at: restoreIndex)
@@ -3959,6 +4027,7 @@ struct SharedCollegesView: View {
                     for prog in removedProgress where !self.progressList.contains(where: { $0.sharedCollegeId == prog.sharedCollegeId && $0.userId == prog.userId }) {
                         self.progressList.append(prog)
                     }
+                    self.rebuildProgressIndex()
                 }
                 self.errorMessage = "Failed to remove college: \(error.localizedDescription)"
             }
@@ -4102,6 +4171,7 @@ struct SharedCollegeCardView: View {
     let friendDisplayName: String
     let myProgress: SharedCollegeProgress
     let friendProgress: SharedCollegeProgress
+    var todayStart: Date = Calendar.current.startOfDay(for: Date())
     
     var onSelectMyInterest: (SharedCollege, Int) -> Void
     var onEditMyProgress: (SharedCollege) -> Void
@@ -4316,14 +4386,13 @@ struct SharedCollegeCardView: View {
     
     // Helpers for dates
     private func isOverdue(_ date: Date) -> Bool {
-        Calendar.current.startOfDay(for: date) < Calendar.current.startOfDay(for: Date())
+        Calendar.current.startOfDay(for: date) < todayStart
     }
     
     private func deadlineSupplementary(_ deadline: Date) -> String {
         let calendar = Calendar.current
-        let startOfToday = calendar.startOfDay(for: Date())
         let startOfDeadline = calendar.startOfDay(for: deadline)
-        let components = calendar.dateComponents([.day], from: startOfToday, to: startOfDeadline)
+        let components = calendar.dateComponents([.day], from: todayStart, to: startOfDeadline)
         guard let days = components.day else { return "" }
         if days < 0 {
             return "Overdue by \(abs(days)) day\(abs(days) == 1 ? "" : "s")"
@@ -4338,9 +4407,8 @@ struct SharedCollegeCardView: View {
     
     private func deadlineColor(_ deadline: Date) -> Color {
         let calendar = Calendar.current
-        let startOfToday = calendar.startOfDay(for: Date())
         let startOfDeadline = calendar.startOfDay(for: deadline)
-        let days = calendar.dateComponents([.day], from: startOfToday, to: startOfDeadline).day ?? 0
+        let days = calendar.dateComponents([.day], from: todayStart, to: startOfDeadline).day ?? 0
         if days < 0 {
             return .red
         } else if days <= 3 {
@@ -4352,9 +4420,8 @@ struct SharedCollegeCardView: View {
     
     private func openDateSupplementary(_ openDate: Date) -> String {
         let calendar = Calendar.current
-        let startOfToday = calendar.startOfDay(for: Date())
         let startOfOpen = calendar.startOfDay(for: openDate)
-        let components = calendar.dateComponents([.day], from: startOfToday, to: startOfOpen)
+        let components = calendar.dateComponents([.day], from: todayStart, to: startOfOpen)
         guard let days = components.day else { return "" }
         if days < 0 {
             return "Opened \(abs(days)) day\(abs(days) == 1 ? "" : "s") ago"
@@ -4369,9 +4436,8 @@ struct SharedCollegeCardView: View {
     
     private func openDateColor(_ openDate: Date) -> Color {
         let calendar = Calendar.current
-        let startOfToday = calendar.startOfDay(for: Date())
         let startOfOpen = calendar.startOfDay(for: openDate)
-        let days = calendar.dateComponents([.day], from: startOfToday, to: startOfOpen).day ?? 0
+        let days = calendar.dateComponents([.day], from: todayStart, to: startOfOpen).day ?? 0
         if days <= 0 {
             return .green
         } else {
@@ -4877,9 +4943,10 @@ struct FriendProfileView: View {
                             .padding(.vertical, 28)
                         } else {
                             // Read-only College Cards List
+                            let todayStart = Calendar.current.startOfDay(for: Date())
                             VStack(spacing: 12) {
                                 ForEach(sharedColleges) { college in
-                                    ReadOnlyCollegeCardView(college: college)
+                                    ReadOnlyCollegeCardView(college: college, todayStart: todayStart)
                                 }
                             }
                         }
@@ -5003,6 +5070,7 @@ struct FriendProfileView: View {
 
 struct ReadOnlyCollegeCardView: View {
     let college: SharedFriendCollege
+    var todayStart: Date = Calendar.current.startOfDay(for: Date())
     
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -5082,6 +5150,6 @@ struct ReadOnlyCollegeCardView: View {
     }
     
     private func isOverdue(_ date: Date) -> Bool {
-        Calendar.current.startOfDay(for: date) < Calendar.current.startOfDay(for: Date())
+        Calendar.current.startOfDay(for: date) < todayStart
     }
 }

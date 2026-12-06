@@ -68,6 +68,7 @@ struct MyCollegesView: View {
                     .padding()
                 } else {
                     List {
+                        let todayStart = Calendar.current.startOfDay(for: Date())
                         ForEach(filteredColleges) { college in
                             NavigationLink(destination: CollegeDetailView(
                                 college: college,
@@ -78,7 +79,7 @@ struct MyCollegesView: View {
                                     await deleteCollege(toDelete)
                                 }
                             )) {
-                                CollegeRowView(college: college)
+                                CollegeRowView(college: college, todayStart: todayStart)
                             }
                             .id(college.id)
                             .contextMenu {
@@ -156,8 +157,11 @@ struct MyCollegesView: View {
     }
     
     private func resolveUserId() async -> UUID? {
-        if let id = AuthViewModel.shared.currentProfile?.id {
+        if let id = AuthViewModel.shared.currentProfile?.id ?? SupabaseManager.client.auth.currentUser?.id {
             return id
+        }
+        if let session = try? await SupabaseManager.client.auth.session, !session.isExpired {
+            return session.user.id
         }
         if let user = try? await SupabaseManager.client.auth.user() {
             return user.id
@@ -187,7 +191,7 @@ struct MyCollegesView: View {
             .value
         
         await MainActor.run {
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(AppMotion.quick) {
                 self.colleges.insert(inserted, at: 0)
             }
         }
@@ -265,7 +269,7 @@ struct MyCollegesView: View {
             errorMessage = nil
             guard let index = colleges.firstIndex(where: { $0.id == id }) else { return nil }
             let existing = colleges[index]
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(AppMotion.quick) {
                 colleges.remove(at: index)
             }
             return (index, existing)
@@ -294,7 +298,7 @@ struct MyCollegesView: View {
             // Rollback optimistic removal on failure or 0 affected rows
             await MainActor.run {
                 if let snapshot, !colleges.contains(where: { $0.id == id }) {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    withAnimation(AppMotion.quick) {
                         colleges.insert(snapshot.item, at: min(snapshot.index, colleges.count))
                     }
                 }
@@ -305,7 +309,28 @@ struct MyCollegesView: View {
     }
 }
 
+private nonisolated final class CachedDateOnlyFormatter: @unchecked Sendable {
+    private let formatter: DateFormatter
+    private let lock = NSLock()
+    
+    init() {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = TimeZone(secondsFromGMT: 0)
+        self.formatter = df
+    }
+    
+    func string(from date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return formatter.string(from: date)
+    }
+}
+
 private nonisolated struct PrivateCollegeMutableUpdate: Encodable, Sendable {
+    private static let dateOnlyFormatter = CachedDateOnlyFormatter()
+    
     let name: String
     let appOpenDate: Date?
     let appDeadline: Date?
@@ -313,14 +338,6 @@ private nonisolated struct PrivateCollegeMutableUpdate: Encodable, Sendable {
     let progressStatus: String?
     let requirements: String?
     let notes: String?
-    
-    private static func makeDateOnlyFormatter() -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter
-    }
     
     enum CodingKeys: String, CodingKey {
         case name
@@ -344,17 +361,16 @@ private nonisolated struct PrivateCollegeMutableUpdate: Encodable, Sendable {
     
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        let dateFormatter = Self.makeDateOnlyFormatter()
         try container.encode(name, forKey: .name)
         
         if let appOpenDate {
-            try container.encode(dateFormatter.string(from: appOpenDate), forKey: .appOpenDate)
+            try container.encode(Self.dateOnlyFormatter.string(from: appOpenDate), forKey: .appOpenDate)
         } else {
             try container.encodeNil(forKey: .appOpenDate)
         }
         
         if let appDeadline {
-            try container.encode(dateFormatter.string(from: appDeadline), forKey: .appDeadline)
+            try container.encode(Self.dateOnlyFormatter.string(from: appDeadline), forKey: .appDeadline)
         } else {
             try container.encodeNil(forKey: .appDeadline)
         }
@@ -389,6 +405,7 @@ private nonisolated struct PrivateCollegeMutableUpdate: Encodable, Sendable {
 
 struct CollegeRowView: View {
     let college: PrivateCollege
+    var todayStart: Date = Calendar.current.startOfDay(for: Date())
     
     var reqSummary: (completed: Int, total: Int)? {
         let items = RequirementItem.parse(college.requirements)
@@ -529,14 +546,13 @@ struct CollegeRowView: View {
     
     // Helpers for dates
     private func isOverdue(_ date: Date) -> Bool {
-        Calendar.current.startOfDay(for: date) < Calendar.current.startOfDay(for: Date())
+        Calendar.current.startOfDay(for: date) < todayStart
     }
     
     private func deadlineSupplementary(_ deadline: Date) -> String {
         let calendar = Calendar.current
-        let startOfToday = calendar.startOfDay(for: Date())
         let startOfDeadline = calendar.startOfDay(for: deadline)
-        let components = calendar.dateComponents([.day], from: startOfToday, to: startOfDeadline)
+        let components = calendar.dateComponents([.day], from: todayStart, to: startOfDeadline)
         guard let days = components.day else { return "" }
         if days < 0 {
             return "Overdue by \(abs(days)) day\(abs(days) == 1 ? "" : "s")"
@@ -551,9 +567,8 @@ struct CollegeRowView: View {
     
     private func deadlineColor(_ deadline: Date) -> Color {
         let calendar = Calendar.current
-        let startOfToday = calendar.startOfDay(for: Date())
         let startOfDeadline = calendar.startOfDay(for: deadline)
-        let days = calendar.dateComponents([.day], from: startOfToday, to: startOfDeadline).day ?? 0
+        let days = calendar.dateComponents([.day], from: todayStart, to: startOfDeadline).day ?? 0
         if days < 0 {
             return .red
         } else if days <= 3 {
@@ -565,9 +580,8 @@ struct CollegeRowView: View {
     
     private func openDateSupplementary(_ openDate: Date) -> String {
         let calendar = Calendar.current
-        let startOfToday = calendar.startOfDay(for: Date())
         let startOfOpen = calendar.startOfDay(for: openDate)
-        let components = calendar.dateComponents([.day], from: startOfToday, to: startOfOpen)
+        let components = calendar.dateComponents([.day], from: todayStart, to: startOfOpen)
         guard let days = components.day else { return "" }
         if days < 0 {
             return "Opened \(abs(days)) day\(abs(days) == 1 ? "" : "s") ago"
@@ -582,9 +596,8 @@ struct CollegeRowView: View {
     
     private func openDateColor(_ openDate: Date) -> Color {
         let calendar = Calendar.current
-        let startOfToday = calendar.startOfDay(for: Date())
         let startOfOpen = calendar.startOfDay(for: openDate)
-        let days = calendar.dateComponents([.day], from: startOfToday, to: startOfOpen).day ?? 0
+        let days = calendar.dateComponents([.day], from: todayStart, to: startOfOpen).day ?? 0
         if days <= 0 {
             return .green
         } else {
