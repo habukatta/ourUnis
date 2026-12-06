@@ -9,77 +9,86 @@ struct AppTasksView: View {
     @State private var errorMessage: String? = nil
     
     var body: some View {
-        List {
-            let todayStart = Calendar.current.startOfDay(for: Date())
+        VStack(spacing: 0) {
+            DetailTabHeader(title: "Daily Tasks") {
+                HStack(spacing: 8) {
+                    Button {
+                        Task { await fetchTasks() }
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isLoading)
+                    
+                    Button {
+                        showingAddTask = true
+                    } label: {
+                        Label("Add Task", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
             
-            if let errorMessage = errorMessage {
-                Section {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(.orange)
-                        Text(errorMessage)
-                            .font(.callout)
+            List {
+                let todayStart = Calendar.current.startOfDay(for: Date())
+                
+                if let errorMessage = errorMessage {
+                    Section {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundColor(.orange)
+                            Text(errorMessage)
+                                .font(.callout)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+                
+                Section("Schoolwork") {
+                    let schoolworkTasks = tasks.filter { $0.category == "Schoolwork" }
+                    if schoolworkTasks.isEmpty {
+                        Text("No schoolwork tasks yet.")
                             .foregroundColor(.secondary)
+                            .font(.callout)
+                    } else {
+                        ForEach(schoolworkTasks) { task in
+                            TaskRow(
+                                task: task,
+                                todayStart: todayStart,
+                                onToggle: toggleTask,
+                                onEdit: { taskToEdit in editingTask = taskToEdit },
+                                onDelete: deleteTask
+                            )
+                        }
+                    }
+                }
+                
+                Section("Personal") {
+                    let personalTasks = tasks.filter { $0.category == "Personal" }
+                    if personalTasks.isEmpty {
+                        Text("No personal tasks yet.")
+                            .foregroundColor(.secondary)
+                            .font(.callout)
+                    } else {
+                        ForEach(personalTasks) { task in
+                            TaskRow(
+                                task: task,
+                                todayStart: todayStart,
+                                onToggle: toggleTask,
+                                onEdit: { taskToEdit in editingTask = taskToEdit },
+                                onDelete: deleteTask
+                            )
+                        }
                     }
                 }
             }
-            
-            Section("Schoolwork") {
-                let schoolworkTasks = tasks.filter { $0.category == "Schoolwork" }
-                if schoolworkTasks.isEmpty {
-                    Text("No schoolwork tasks yet.")
-                        .foregroundColor(.secondary)
-                        .font(.callout)
-                } else {
-                    ForEach(schoolworkTasks) { task in
-                        TaskRow(
-                            task: task,
-                            todayStart: todayStart,
-                            onToggle: toggleTask,
-                            onEdit: { taskToEdit in editingTask = taskToEdit },
-                            onDelete: deleteTask
-                        )
-                    }
-                }
-            }
-            
-            Section("Personal") {
-                let personalTasks = tasks.filter { $0.category == "Personal" }
-                if personalTasks.isEmpty {
-                    Text("No personal tasks yet.")
-                        .foregroundColor(.secondary)
-                        .font(.callout)
-                } else {
-                    ForEach(personalTasks) { task in
-                        TaskRow(
-                            task: task,
-                            todayStart: todayStart,
-                            onToggle: toggleTask,
-                            onEdit: { taskToEdit in editingTask = taskToEdit },
-                            onDelete: deleteTask
-                        )
-                    }
-                }
-            }
+            .listStyle(.inset)
+            .scrollContentBackground(.hidden)
         }
+        .background(Color(NSColor.windowBackgroundColor))
         .navigationTitle("Daily Tasks")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showingAddTask = true
-                } label: {
-                    Label("Add Task", systemImage: "plus")
-                }
-            }
-            ToolbarItem(placement: .automatic) {
-                Button {
-                    Task { await fetchTasks() }
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-                .disabled(isLoading)
-            }
-        }
         .task {
             await fetchTasks()
         }

@@ -796,8 +796,24 @@ struct ConnectionsView: View {
     }
     
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+        VStack(spacing: 0) {
+            DetailTabHeader(title: "Shared Colleges") {
+                Button {
+                    Task {
+                        async let connectionsTask: Void = fetchConnections()
+                        async let groupsTask: Void = fetchGroups()
+                        _ = await (connectionsTask, groupsTask)
+                    }
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isLoading || isLoadingGroups)
+            }
+            
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
                 // Section 1: Your Friend Code (isolated observer so profile fetch updates don't re-render the full list)
                 ConnectionsFriendCodeSection()
                 
@@ -1112,7 +1128,9 @@ struct ConnectionsView: View {
             }
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
+        .background(Color(NSColor.windowBackgroundColor))
         .navigationTitle("Shared Colleges")
         .task {
             async let connectionsTask: Void = fetchConnections()

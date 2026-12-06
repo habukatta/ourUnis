@@ -22,6 +22,54 @@ struct MyCollegesView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                DetailTabHeader(title: "My Colleges") {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            TextField("Search colleges...", text: $searchText)
+                                .textFieldStyle(.plain)
+                                .frame(width: 170)
+                            if !searchText.isEmpty {
+                                Button {
+                                    searchText = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color(NSColor.controlBackgroundColor))
+                        .cornerRadius(6)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(Color.secondary.opacity(0.22), lineWidth: 1)
+                        )
+                        
+                        Button {
+                            Task { await fetchColleges() }
+                        } label: {
+                            Label("Refresh", systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isLoading)
+                        
+                        Button {
+                            showingAddCollege = true
+                        } label: {
+                            Label("Add College", systemImage: "plus")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                }
+                
                 if let errorMessage = errorMessage {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -92,27 +140,11 @@ struct MyCollegesView: View {
                         }
                     }
                     .listStyle(.inset)
-                    .searchable(text: $searchText, prompt: "Search colleges by name...")
+                    .scrollContentBackground(.hidden)
                 }
             }
+            .background(Color(NSColor.windowBackgroundColor))
             .navigationTitle("My Colleges")
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        showingAddCollege = true
-                    } label: {
-                        Label("Add College", systemImage: "plus")
-                    }
-                }
-                ToolbarItem(placement: .automatic) {
-                    Button {
-                        Task { await fetchColleges() }
-                    } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
-                    }
-                    .disabled(isLoading)
-                }
-            }
             .task {
                 await fetchColleges()
             }

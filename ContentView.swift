@@ -104,6 +104,43 @@ struct CopyCodeButton: View {
     }
 }
 
+struct DetailTabHeader<Trailing: View>: View {
+    let title: String
+    @ViewBuilder var trailing: () -> Trailing
+    
+    init(title: String, @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.title = title
+        self.trailing = trailing
+    }
+    
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                Text(title)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundColor(.primary)
+                
+                Spacer(minLength: 12)
+                
+                trailing()
+            }
+            .padding(.horizontal, 24)
+            .frame(height: 58)
+            .background(Color(NSColor.windowBackgroundColor))
+            
+            Divider()
+        }
+    }
+}
+
+extension DetailTabHeader where Trailing == EmptyView {
+    init(title: String) {
+        self.init(title: title) {
+            EmptyView()
+        }
+    }
+}
+
 private struct CopyButtonStyleModifier: ViewModifier {
     let isProminent: Bool
     let isCopied: Bool
@@ -233,10 +270,11 @@ struct MainNavigationView: View {
                         }
                     }
                     .id(selectedItem)
-                    .transition(.opacity.combined(with: .offset(y: 4)))
+                    .transition(.opacity)
                 }
                 .frame(minWidth: 500, maxWidth: .infinity, maxHeight: .infinity)
-                .animation(AppMotion.transition, value: selectedItem)
+                .background(Color(NSColor.windowBackgroundColor))
+                .animation(AppMotion.micro, value: selectedItem)
             }
         }
     }
@@ -461,8 +499,11 @@ struct ProfileView: View {
     }
     
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+        VStack(spacing: 0) {
+            DetailTabHeader(title: "Profile")
+            
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
                 // Header Banner
                 HStack(spacing: 16) {
                     Image(systemName: "person.crop.circle.fill")
@@ -798,8 +839,10 @@ struct ProfileView: View {
             }
             .padding(24)
             .frame(maxWidth: 820)
+            }
         }
-        .navigationTitle("Profile Settings")
+        .background(Color(NSColor.windowBackgroundColor))
+        .navigationTitle("Profile")
         .sheet(isPresented: $showingEditUsername) {
             EditUsernameSheet(currentUsername: currentUsername ?? "")
         }
