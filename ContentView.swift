@@ -152,18 +152,8 @@ struct MainNavigationView: View {
     var authVM = AuthViewModel.shared
     @State private var selectedItem: SidebarItem? = nil
     @State private var hoveredItem: SidebarItem? = nil
+    @State private var sharedCollegesResetId = UUID()
     @Namespace private var sidebarIndicatorNS
-    
-    private var animatedSelectionBinding: Binding<SidebarItem?> {
-        Binding(
-            get: { selectedItem },
-            set: { newValue in
-                withAnimation(AppMotion.transition) {
-                    selectedItem = newValue
-                }
-            }
-        )
-    }
     
     var body: some View {
         VStack(spacing: 0) {
@@ -198,24 +188,27 @@ struct MainNavigationView: View {
             }
             
             NavigationSplitView {
-                List(selection: animatedSelectionBinding) {
-                    Section("Planner") {
-                        sidebarRow(.tasks)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        sidebarSection("Planner") {
+                            sidebarRow(.tasks)
+                        }
+                        
+                        sidebarSection("Colleges") {
+                            sidebarRow(.myColleges)
+                            sidebarRow(.sharedColleges)
+                        }
+                        
+                        sidebarSection("Settings") {
+                            sidebarRow(.profile, showsSetupBadge: authVM.needsUsernameSetup)
+                        }
                     }
-                    
-                    Section("Colleges") {
-                        sidebarRow(.myColleges)
-                        sidebarRow(.sharedColleges)
-                    }
-                    
-                    Section("Settings") {
-                        sidebarRow(.profile, showsSetupBadge: authVM.needsUsernameSetup)
-                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 12)
                 }
-                .listStyle(.sidebar)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .navigationTitle("ourUnis")
                 .navigationSplitViewColumnWidth(ideal: 240)
-                .animation(AppMotion.transition, value: selectedItem)
             } detail: {
                 ZStack {
                     switch selectedItem {
@@ -224,7 +217,10 @@ struct MainNavigationView: View {
                     case .myColleges:
                         MyCollegesView()
                     case .sharedColleges:
-                        ConnectionsView()
+                        NavigationStack {
+                            ConnectionsView()
+                        }
+                        .id(sharedCollegesResetId)
                     case .profile:
                         ProfileView()
                     case nil:
@@ -239,11 +235,32 @@ struct MainNavigationView: View {
     }
     
     @ViewBuilder
+    private func sidebarSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption)
+                .fontWeight(.semibold)
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 4)
+            
+            content()
+        }
+    }
+    
+    @ViewBuilder
     private func sidebarRow(_ item: SidebarItem, showsSetupBadge: Bool = false) -> some View {
         let isSelected = (selectedItem == item)
         let isHovered = (hoveredItem == item)
         
-        NavigationLink(value: item) {
+        Button {
+            withAnimation(AppMotion.transition) {
+                if selectedItem == item, item == .sharedColleges {
+                    sharedCollegesResetId = UUID()
+                }
+                selectedItem = item
+            }
+        } label: {
             HStack(spacing: 8) {
                 ZStack {
                     if isSelected {
@@ -257,6 +274,7 @@ struct MainNavigationView: View {
                 
                 Label(item.title, systemImage: item.systemImage)
                     .fontWeight(isSelected ? .semibold : .regular)
+                    .foregroundColor(isSelected ? .accentColor : .primary)
                 
                 Spacer()
                 
@@ -271,13 +289,15 @@ struct MainNavigationView: View {
                         .clipShape(Capsule())
                 }
             }
-            .padding(.vertical, 3)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
             .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(!isSelected && isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
             )
             .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .onHover { hovering in
             withAnimation(AppMotion.micro) {
                 hoveredItem = hovering ? item : (hoveredItem == item ? nil : hoveredItem)
