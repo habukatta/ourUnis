@@ -152,7 +152,6 @@ struct MainNavigationView: View {
     var authVM = AuthViewModel.shared
     @State private var selectedItem: SidebarItem? = nil
     @State private var hoveredItem: SidebarItem? = nil
-    @State private var sharedCollegesResetId = UUID()
     @Namespace private var sidebarIndicatorNS
     
     var body: some View {
@@ -213,10 +212,7 @@ struct MainNavigationView: View {
                     case .myColleges:
                         MyCollegesView()
                     case .sharedColleges:
-                        NavigationStack {
-                            ConnectionsView()
-                        }
-                        .id(sharedCollegesResetId)
+                        ConnectionsView()
                     case .profile:
                         ProfileView()
                     case nil:
@@ -237,19 +233,17 @@ struct MainNavigationView: View {
         
         Button {
             withAnimation(AppMotion.transition) {
-                if selectedItem == item, item == .sharedColleges {
-                    sharedCollegesResetId = UUID()
-                }
                 selectedItem = item
             }
         } label: {
             HStack(spacing: 8) {
-                ZStack {
+                SwiftUI.Group {
                     if isSelected {
                         Capsule()
                             .fill(Color.accentColor)
                             .matchedGeometryEffect(id: "sidebarActivePill", in: sidebarIndicatorNS)
-                            .transition(.identity)
+                    } else {
+                        Color.clear
                     }
                 }
                 .frame(width: 3, height: 16)
@@ -275,12 +269,15 @@ struct MainNavigationView: View {
             .padding(.vertical, 6)
             .background(
                 RoundedRectangle(cornerRadius: 7)
-                    .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                    .fill(
+                        isSelected
+                            ? Color.accentColor.opacity(0.14)
+                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                    )
             )
-            .contentShape(Rectangle())
+            .contentShape(RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)
-        .listRowBackground(Color.clear)
         .onHover { hovering in
             withAnimation(AppMotion.micro) {
                 hoveredItem = hovering ? item : (hoveredItem == item ? nil : hoveredItem)
