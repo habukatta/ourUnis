@@ -194,20 +194,134 @@ struct CopyCodeButton: View {
     }
 }
 
+struct DetailHeaderCircleButton: View {
+    let title: String
+    let systemImage: String
+    var isProminent: Bool = false
+    var isDisabled: Bool = false
+    var controlSize: ControlSize = .regular
+    let action: () -> Void
+    
+    @State private var isHovered = false
+    
+    private var diameter: CGFloat {
+        switch controlSize {
+        case .mini: return 22
+        case .small: return 26
+        case .regular: return 30
+        case .large: return 36
+        case .extraLarge: return 42
+        @unknown default: return 30
+        }
+    }
+    
+    private var iconSize: CGFloat {
+        switch controlSize {
+        case .mini: return 10
+        case .small: return 11.5
+        case .regular: return 13
+        case .large: return 15.5
+        case .extraLarge: return 18
+        @unknown default: return 13
+        }
+    }
+    
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: iconSize, weight: .semibold))
+                .frame(width: diameter, height: diameter)
+        }
+        .buttonStyle(
+            DetailHeaderCircleButtonStyle(
+                isProminent: isProminent,
+                isHovered: isHovered && !isDisabled,
+                isDisabled: isDisabled
+            )
+        )
+        .contentShape(Circle())
+        .disabled(isDisabled)
+        .onHover { hovering in
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) {
+                isHovered = hovering
+            }
+        }
+        .help(title)
+        .accessibilityLabel(title)
+    }
+}
+
+private struct DetailHeaderCircleButtonStyle: ButtonStyle {
+    let isProminent: Bool
+    let isHovered: Bool
+    let isDisabled: Bool
+    
+    func makeBody(configuration: Configuration) -> some View {
+        let isPressed = configuration.isPressed && !isDisabled
+        let scale: CGFloat = isPressed ? 0.92 : (isHovered ? 1.07 : 1.0)
+        
+        configuration.label
+            .foregroundStyle(isProminent ? Color.white : Color.primary)
+            .background {
+                ZStack {
+                    Circle()
+                        .fill(.regularMaterial)
+                    
+                    if isProminent {
+                        Circle()
+                            .fill(AppThemeManager.shared.selectedColor.opacity(isPressed ? 0.95 : (isHovered ? 0.88 : 0.80)))
+                    } else if isPressed {
+                        Circle()
+                            .fill(Color.primary.opacity(0.12))
+                    } else if isHovered {
+                        Circle()
+                            .fill(Color.primary.opacity(0.06))
+                    }
+                    
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(isProminent ? 0.32 : 0.28),
+                                    Color.clear
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                }
+            }
+            .clipShape(Circle())
+            .overlay(
+                Circle()
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(isPressed ? 0.04 : 0.09), radius: isPressed ? 1 : 2.5, x: 0, y: 1)
+            .opacity(isDisabled ? 0.45 : 1.0)
+            .scaleEffect(scale)
+            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: isPressed)
+            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: isHovered)
+    }
+}
+
 struct DetailTabHeader<Trailing: View>: View {
     let title: String
     let backTitle: String?
+    let backButtonSize: ControlSize
     let onBack: (() -> Void)?
     @ViewBuilder var trailing: () -> Trailing
     
     init(
         title: String,
         backTitle: String? = nil,
+        backButtonSize: ControlSize = .regular,
         onBack: (() -> Void)? = nil,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
         self.title = title
         self.backTitle = backTitle
+        self.backButtonSize = backButtonSize
         self.onBack = onBack
         self.trailing = trailing
     }
@@ -216,17 +330,12 @@ struct DetailTabHeader<Trailing: View>: View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
                 if let onBack {
-                    Button(action: onBack) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 12, weight: .semibold))
-                            Text(backTitle ?? "Back")
-                                .font(.subheadline)
-                                .fontWeight(.medium)
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    DetailHeaderCircleButton(
+                        title: backTitle.map { "Back to \($0)" } ?? "Back",
+                        systemImage: "chevron.left",
+                        controlSize: backButtonSize,
+                        action: onBack
+                    )
                 }
                 
                 Text(title)
@@ -249,8 +358,8 @@ struct DetailTabHeader<Trailing: View>: View {
 }
 
 extension DetailTabHeader where Trailing == EmptyView {
-    init(title: String, backTitle: String? = nil, onBack: (() -> Void)? = nil) {
-        self.init(title: title, backTitle: backTitle, onBack: onBack) {
+    init(title: String, backTitle: String? = nil, backButtonSize: ControlSize = .regular, onBack: (() -> Void)? = nil) {
+        self.init(title: title, backTitle: backTitle, backButtonSize: backButtonSize, onBack: onBack) {
             EmptyView()
         }
     }

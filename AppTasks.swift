@@ -12,22 +12,21 @@ struct AppTasksView: View {
         VStack(spacing: 0) {
             DetailTabHeader(title: "Daily Tasks") {
                 HStack(spacing: 8) {
-                    Button {
+                    DetailHeaderCircleButton(
+                        title: "Refresh",
+                        systemImage: "arrow.clockwise",
+                        isDisabled: isLoading
+                    ) {
                         Task { await fetchTasks() }
-                    } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(isLoading)
                     
-                    Button {
+                    DetailHeaderCircleButton(
+                        title: "Add Task",
+                        systemImage: "plus",
+                        isProminent: true
+                    ) {
                         showingAddTask = true
-                    } label: {
-                        Label("Add Task", systemImage: "plus")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                 }
             }
             

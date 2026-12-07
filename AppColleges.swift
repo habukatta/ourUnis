@@ -72,22 +72,21 @@ struct MyCollegesView: View {
                                 .stroke(Color.secondary.opacity(0.22), lineWidth: 1)
                         )
                         
-                        Button {
+                        DetailHeaderCircleButton(
+                            title: "Refresh",
+                            systemImage: "arrow.clockwise",
+                            isDisabled: isLoading
+                        ) {
                             Task { await fetchColleges() }
-                        } label: {
-                            Label("Refresh", systemImage: "arrow.clockwise")
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(isLoading)
                         
-                        Button {
+                        DetailHeaderCircleButton(
+                            title: "Add College",
+                            systemImage: "plus",
+                            isProminent: true
+                        ) {
                             showingAddCollege = true
-                        } label: {
-                            Label("Add College", systemImage: "plus")
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
                     }
                 }
                 

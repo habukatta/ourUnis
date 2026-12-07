@@ -1854,25 +1854,26 @@ struct GroupDetailView: View {
     
     var body: some View {
         VStack(spacing: 0) {
-            DetailTabHeader(title: group.name, backTitle: "Shared Colleges", onBack: onBack) {
+            DetailTabHeader(title: group.name, backTitle: "Shared Colleges", backButtonSize: .large, onBack: onBack) {
                 HStack(spacing: 8) {
-                    Button {
+                    DetailHeaderCircleButton(
+                        title: "Refresh",
+                        systemImage: "arrow.clockwise",
+                        isDisabled: isLoading,
+                        controlSize: .large
+                    ) {
                         Task { await fetchAllGroupData() }
-                    } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(isLoading)
                     
-                    Button {
+                    DetailHeaderCircleButton(
+                        title: "Add College",
+                        systemImage: "plus",
+                        isProminent: true,
+                        isDisabled: isRemovedFromGroup,
+                        controlSize: .large
+                    ) {
                         showingAddCollegeSheet = true
-                    } label: {
-                        Label("Add College", systemImage: "plus")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(isRemovedFromGroup)
                 }
             }
             
@@ -3517,24 +3518,25 @@ struct SharedCollegesView: View {
     
     var body: some View {
         VStack(spacing: 0) {
-            DetailTabHeader(title: "Shared Colleges with \(friendDisplayName)", backTitle: "Shared Colleges", onBack: onBack) {
+            DetailTabHeader(title: "Shared Colleges with \(friendDisplayName)", backTitle: "Shared Colleges", backButtonSize: .large, onBack: onBack) {
                 HStack(spacing: 8) {
-                    Button {
+                    DetailHeaderCircleButton(
+                        title: "Refresh",
+                        systemImage: "arrow.clockwise",
+                        isDisabled: isLoading,
+                        controlSize: .large
+                    ) {
                         Task { await fetchSharedCollegesData() }
-                    } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(isLoading)
                     
-                    Button {
+                    DetailHeaderCircleButton(
+                        title: "Add College",
+                        systemImage: "plus",
+                        isProminent: true,
+                        controlSize: .large
+                    ) {
                         showingAddCollegeSheet = true
-                    } label: {
-                        Label("Add College", systemImage: "plus")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                 }
             }
             
